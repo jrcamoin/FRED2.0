@@ -35,7 +35,7 @@ def main():
     serve(
         data_dir=data_dir,
         host="127.0.0.1",
-        port=int(manifest["port"]),
+        port=int(os.environ.get("HUMANFRAME_PORT", manifest["port"])),
         head_port=None,
         open_browser=False,
         pico_device=pico,

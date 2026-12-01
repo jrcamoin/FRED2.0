@@ -1,18 +1,9 @@
-"""Supported HumanFrame SDK integration for the FRED application.
+"""Application adapters for the installed HumanFrame SDK, never raw hardware."""
 
-Only status and microphone recording are currently consumed by FRED.
-The SDK also has camera.capture(), but does not expose the live video stream
-required by FRED's optional browser-based gaze tracker. No SDK speaker or Pico
-motor control API exists in this version of HumanFrame Core.
-"""
-
-from pathlib import Path
+from .api_errors import RemoteServiceError
 
 
 class HumanFrameIntegration:
-    AUDIO_DIR = Path("/opt/humanframe/data/audio")
-    MAX_AUDIO_BYTES = 12_000_000
-
     def __init__(self, client=None):
         if client is None:
             from humanframe import HumanFrame
@@ -23,24 +14,68 @@ class HumanFrameIntegration:
         return self.client.status()
 
     def record_wav(self, duration=3):
-        duration = int(duration)
-        if not 1 <= duration <= 10:
+        if type(duration) is not int or not 1 <= duration <= 10:
             raise ValueError("Robot microphone duration must be between 1 and 10 seconds")
-        result = self.client.audio.record(duration=duration)
-        if result.get("success") is not True:
-            raise RuntimeError("Robot microphone recording failed")
-        path = result.get("path")
-        if not isinstance(path, str):
-            raise RuntimeError("HumanFrame returned no audio path")
-        recording = Path(path).resolve(strict=True)
-        # A Runtime response is not authorization to read arbitrary filesystem
-        # paths. The Runtime contract returns WAVs under this fixed directory.
-        if recording.parent != self.AUDIO_DIR.resolve() or recording.suffix != ".wav":
-            raise RuntimeError("HumanFrame returned an unexpected audio path")
+        if not hasattr(self.client.audio, "record_wav"):
+            raise RemoteServiceError("Update Core and redeploy FRED for SDK WAV recording.")
+        caps = self.status().get("capabilities", {})
+        if caps.get("record_utterance") is True:
+            return self.client.audio.record_utterance(max_seconds=duration)
+        return self.client.audio.record_wav(duration=duration)
+
+    def track(self, preview=False):
+        if not hasattr(self.client.camera, "track"):
+            raise RemoteServiceError("Update Core and redeploy FRED for SDK face tracking.")
+        if not self.status().get("capabilities", {}).get("camera_tracking"):
+            raise RemoteServiceError("Update HumanFrame Core: this Runtime has no face tracking service.")
+        if self.status().get("capabilities", {}).get("native_face_tracking") is True:
+            return self.client.camera.track(preview=preview, autonomous=True)
+        return self.client.camera.track(preview=preview)
+
+    def say(self, text):
+        """Speaker port used by conversation and scheduled reminders."""
+        return self.client.audio.speak(text, wait=False, replace=True)
+
+    def audio_status(self):
+        return self.client.audio.status()
+
+    def transcribe(self, audio, content_type="audio/wav"):
+        # Detect an old Runtime before requesting an endpoint it does not have.
+        if not self.status().get("capabilities", {}).get("audio_transcription"):
+            raise RemoteServiceError("Update HumanFrame Core first: this Runtime has no SDK audio transcription support.")
+        if not hasattr(self.client.audio, "transcribe"):
+            raise RemoteServiceError("Update Core and redeploy FRED to install the current SDK.")
         try:
-            if recording.stat().st_size > self.MAX_AUDIO_BYTES:
-                raise RuntimeError("Robot microphone recording is too large")
-            return recording.read_bytes()
-        finally:
-            # Do not accumulate identifiable resident audio on the robot.
-            recording.unlink(missing_ok=True)
+            return self.client.audio.transcribe(audio, content_type=content_type)["text"]
+        except Exception as error:
+            raise RemoteServiceError(str(error)) from None
+
+
+class HumanFrameModel:
+    """Conversation uses Core's provider and keeps the existing safety prompt."""
+
+    def __init__(self, bridge):
+        self.bridge = bridge
+
+    def reply(self, history, profile=None):
+        from .conversation import OpenAICompatibleModel
+        profile_text = ""
+        if profile:
+            fields = ("preferred_name", "important_people", "interests", "daily_routine",
+                      "comforts", "usual_item_locations")
+            profile_text = "\nCaregiver-provided context (use only when relevant):\n" + "\n".join(
+                name + ": " + getattr(profile, name) for name in fields if getattr(profile, name).strip())
+        messages = [{"role": "system", "content": OpenAICompatibleModel.SYSTEM_PROMPT + profile_text}]
+        # Core accepts at most 50 messages / 32000 chars. Keep recent context.
+        remaining = max(0, 32000 - len(messages[0]["content"]))
+        recent = []
+        for turn in reversed(history[-49:]):
+            if len(turn.content) > remaining:
+                break
+            recent.append({"role": turn.role, "content": turn.content})
+            remaining -= len(turn.content)
+        messages.extend(reversed(recent))
+        try:
+            return self.bridge.client.llm.chat(messages, max_tokens=256)["text"]
+        except Exception as error:
+            raise RemoteServiceError(str(error)) from None

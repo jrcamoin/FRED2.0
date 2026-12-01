@@ -33,6 +33,7 @@ if (typeof document !== 'undefined' && document.getElementById('wakeToggle') && 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let enabled = false, recognition, armed = false, words = '', timer, restart, busy = false;
   let recorder, stream;
+  const robotMode = document.getElementById('face')?.dataset.humanframe === '1';
   const hardware = state => fetch('/api/status', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({state})}).catch(() => {});
   function stopListening() {
     clearTimeout(restart); clearTimeout(timer);
@@ -90,6 +91,60 @@ if (typeof document !== 'undefined' && document.getElementById('wakeToggle') && 
     } catch (error) { status.textContent = `FRED could not respond: ${error.message}`; }
     finally { busy = false; hardware('idle'); if (enabled) restart = setTimeout(listen, 700); }
   }
+  if (robotMode) {
+    toggle.hidden = true;
+    const testSpeaker = document.getElementById('speakerTest');
+    if (testSpeaker) {
+      testSpeaker.hidden = false;
+      testSpeaker.onclick = async () => {
+        testSpeaker.disabled = true;
+        try {
+          const response = await fetch('/api/humanframe/speaker-test', {method: 'POST'});
+          const data = await response.json();
+          if (!response.ok || data.speech?.error) throw Error(data.speech?.error || data.error);
+          status.textContent = data.speech?.simulated ? 'Core speaker is simulated; no physical sound.' : 'Test sent to the robot speaker.';
+        } catch (error) { status.textContent = `Core speaker: ${error.message}`; }
+        finally { testSpeaker.disabled = false; }
+      };
+    }
+    const audioWatch = setInterval(async () => {
+      try {
+        const response = await fetch('/api/robot-state');
+        const data = await response.json();
+        if (data.audio_error) status.textContent = `Core speaker: ${data.audio_error}`;
+      } catch (_) { /* Normal display polling reports disconnects elsewhere. */ }
+    }, 1000);
+    addEventListener('pagehide', () => clearInterval(audioWatch));
+    status.textContent = 'Hey FRED requires robot-side wake-word support. Tap to speak using the HumanFrame microphone.';
+    if (recordButton) recordButton.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      recordButton.disabled = true;
+      status.textContent = 'Recording from the robot microphone for 3 seconds…';
+      hardware('listening');
+      try {
+        const response = await fetch('/api/humanframe/voice', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({duration: 3}),
+        });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error || 'Robot microphone request failed');
+        reply.textContent = data.reply;
+        status.textContent = `Heard: ${data.transcript}. FRED is responding…`;
+        status.textContent = data.speech?.error
+          ? `Reply shown below; Core speaker: ${data.speech.error}`
+          : 'Reply sent to the robot speaker. Tap to speak when ready.';
+      } catch (error) {
+        status.textContent = `Robot microphone or transcription failed: ${error.message}`;
+      } finally {
+        busy = false;
+        recordButton.disabled = false;
+        hardware('idle');
+      }
+    };
+    return;
+  }
   toggle.onclick = () => {
     if (enabled) { enabled = false; stopListening(); window.speechSynthesis?.cancel(); hardware('idle'); toggle.textContent = 'Enable Hey FRED'; status.textContent = 'Hands-free off.'; return; }
     if (!Recognition) { status.textContent = 'Speech recognition is unavailable in this browser.'; return; }
@@ -133,7 +188,7 @@ if (typeof document !== 'undefined' && document.getElementById('wakeToggle') && 
 })();
 if (typeof document !== 'undefined') (() => {
   const manual = document.getElementById('talkButton');
-  if (!manual) return;
+  if (!manual || manual.dataset?.humanframe === '1') return;
   const panel = document.createElement('section');
   panel.innerHTML = '<button type="button" id="wakeToggle">Start Hey FRED</button><p id="wakeStatus" role="status">Starting Hey FRED…</p><p class="muted">Your microphone listens for “Hey FRED”. Browser speech recognition may send audio to its provider, including speech before the wake phrase. Turn it off any time. Only your request after the name is sent to FRED’s conversation service.</p>';
   panel.innerHTML += '<details><summary>Voice settings</summary><div id=fredVoiceSettings></div></details>';
@@ -241,6 +296,10 @@ if (typeof document !== 'undefined') (() => {
 if (typeof document !== 'undefined') (() => {
   const container = document.getElementById('fredVoiceSettings');
   if (!container) return;
+  if (document.getElementById('face')?.dataset.humanframe === '1') {
+    container.textContent = 'Speech uses the speaker configured in HumanFrame Core.';
+    return;
+  }
   container.innerHTML = '<label>FRED’s voice <select id="fredVoiceGender"><option value="male">Male</option><option value="female">Female</option></select></label><label>Installed voice <select id="fredVoiceURI"><option value="">Automatic</option></select></label><p id="fredVoiceHint" role="status"></p>';
   const gender = document.getElementById('fredVoiceGender');
   const voice = document.getElementById('fredVoiceURI');

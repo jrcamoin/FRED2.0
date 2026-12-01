@@ -11,30 +11,38 @@ from dementia_care_robot.web import RobotApplication, _page, make_handler
 
 
 class HumanFrameConversionTests(unittest.TestCase):
-    def test_record_wav_uses_sdk_and_cleans_up_audio(self):
-        with tempfile.TemporaryDirectory() as td:
-            audio_dir = Path(td)
-            wav = audio_dir / 'sample.wav'
-            wav.write_bytes(b'RIFF' + b'\0' * 40)
-            sdk = Mock()
-            sdk.audio.record.return_value = {'success': True, 'path': str(wav)}
-            bridge = HumanFrameIntegration(sdk)
-            with patch.object(HumanFrameIntegration, 'AUDIO_DIR', audio_dir):
-                result = bridge.record_wav(3)
-            self.assertEqual(result[:4], b'RIFF')
-            self.assertFalse(wav.exists(), 'Raw voice should be removed after reading')
-            sdk.audio.record.assert_called_once_with(duration=3)
+    def test_record_wav_uses_sdk_without_application_file_access(self):
+        sdk = Mock()
+        sdk.audio.record_wav.return_value = b'RIFF' + b'\0' * 40
+        bridge = HumanFrameIntegration(sdk)
+        self.assertEqual(bridge.record_wav(3)[:4], b'RIFF')
+        sdk.audio.record_wav.assert_called_once_with(duration=3)
+        sdk.audio.record.assert_not_called()
 
-    def test_rejects_untrusted_paths(self):
-        with tempfile.TemporaryDirectory() as td:
-            unexpected = Path(td) / 'other.wav'
-            unexpected.write_bytes(b'RIFF')
-            sdk = Mock()
-            sdk.audio.record.return_value = {'success': True, 'path': str(unexpected)}
-            bridge = HumanFrameIntegration(sdk)
-            with self.assertRaises(RuntimeError):
-                bridge.record_wav()
-            self.assertTrue(unexpected.exists())
+    def test_head_uses_runtime_microphone_in_humanframe_mode(self):
+        from dementia_care_robot.web import _head_page
+        with patch.dict(os.environ, {'ROBOT_HUMANFRAME_MODE': '1'}):
+            self.assertIn(b'data-humanframe="1"', _head_page())
+        with patch.dict(os.environ, {'ROBOT_HUMANFRAME_MODE': '0'}):
+            self.assertIn(b'data-humanframe="0"', _head_page())
+
+    def test_wav_transcription_filename_is_wav(self):
+        from dementia_care_robot.speech import OpenAITranscriber
+        import io
+        with patch('dementia_care_robot.speech.urlopen') as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b'{"text":"hello"}')
+            transcriber = OpenAITranscriber('dummy')
+            self.assertEqual(transcriber.transcribe(b'RIFF' + b'\0'*40, 'audio/wav'), 'hello')
+            request = urlopen.call_args.args[0]
+            self.assertIn(b'filename="recording.wav"', request.data)
+
+    def test_old_core_tracking_has_actionable_update_error(self):
+        sdk = Mock()
+        sdk.status.return_value = {"capabilities": {}}
+        bridge = HumanFrameIntegration(sdk)
+        with self.assertRaisesRegex(RuntimeError, "Update HumanFrame Core"):
+            bridge.track()
+        sdk.camera.track.assert_not_called()
 
     def test_duration_is_bounded(self):
         bridge = HumanFrameIntegration(Mock())

@@ -3,6 +3,7 @@
   let audio;
 
   function cue(emotion) {
+    if (document.getElementById('face')?.dataset?.humanframe === '1') return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext) return;
     try {

@@ -2,8 +2,18 @@
   "schema_version": 1,
   "id": "fred-companion",
   "name": "FRED 2.0 Companion",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "entrypoint": "app.py",
   "port": 8000,
-  "permissions": ["microphone"]
+  "permissions": [
+    "microphone",
+    "camera",
+    "speaker",
+    "llm"
+  ],
+  "display": {
+    "type": "web",
+    "path": "/head",
+    "port": 8000
+  }
 }

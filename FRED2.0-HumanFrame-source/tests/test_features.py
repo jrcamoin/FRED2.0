@@ -51,6 +51,9 @@ class FeatureTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.store = SQLiteStore(Path(self.temp.name) / "test.db")
         self.speaker, self.notifier = FakeSpeaker(), FakeNotifier()
+        # Each scheduling test explicitly sets quiet hours when it needs them.
+        self.store.set_setting("quiet_start", "00:00")
+        self.store.set_setting("quiet_end", "00:00")
 
     def tearDown(self): self.temp.cleanup()
 

@@ -37,7 +37,12 @@ class OpenAITranscriber:
         if not audio:
             raise ValueError("No audio was recorded")
         boundary = "----FredAudio" + secrets.token_hex(12)
-        extension = "ogg" if "ogg" in content_type else "mp4" if "mp4" in content_type else "webm"
+        mime = content_type.split(";", 1)[0].strip().lower()
+        extension = {
+            "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav",
+            "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/mpeg": "mp3",
+            "audio/webm": "webm",
+        }.get(mime, "webm")
         parts = [
             self._field(boundary, "model", self.model),
             self._file(boundary, "file", f"recording.{extension}", content_type, audio),
