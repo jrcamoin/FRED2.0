@@ -115,3 +115,10 @@ class SDKHardwareTests(unittest.TestCase):
         self.sdk.audio.record_utterance.assert_called_once_with(max_seconds=6)
         self.assertIn(b'200 OK', self.post('/api/humanframe/tracking').output)
         self.sdk.camera.track.assert_called_once_with(preview=False, autonomous=True)
+
+    def test_offline_voice_requires_private_sdk_request(self):
+        self.sdk.status.return_value['capabilities']['transcription_local_only'] = True
+        bridge = HumanFrameIntegration(self.sdk)
+        with patch.dict(os.environ, {'ROBOT_OFFLINE_MODE': '1'}):
+            self.assertEqual(bridge.transcribe(b'clip'), 'Hello FRED')
+        self.sdk.audio.transcribe.assert_called_once_with(b'clip', content_type='audio/wav', local_only=True)

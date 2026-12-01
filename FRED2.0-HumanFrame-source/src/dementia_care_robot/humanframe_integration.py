@@ -1,6 +1,7 @@
 """Application adapters for the installed HumanFrame SDK, never raw hardware."""
 
 from .api_errors import RemoteServiceError
+from .config import offline_mode
 
 
 class HumanFrameIntegration:
@@ -45,6 +46,10 @@ class HumanFrameIntegration:
             raise RemoteServiceError("Update HumanFrame Core first: this Runtime has no SDK audio transcription support.")
         if not hasattr(self.client.audio, "transcribe"):
             raise RemoteServiceError("Update Core and redeploy FRED to install the current SDK.")
+        if offline_mode():
+            if self.status().get("capabilities", {}).get("transcription_local_only") is not True:
+                raise RemoteServiceError("Update Core for private local transcription.")
+            return self.client.audio.transcribe(audio, content_type=content_type, local_only=True)["text"]
         try:
             return self.client.audio.transcribe(audio, content_type=content_type)["text"]
         except Exception as error:

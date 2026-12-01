@@ -48,7 +48,16 @@ class RobotApplication:
         self.scheduler = ReminderScheduler(self.store, CareCoordinator(self.humanframe or ConsoleSpeaker(), self.notifier))
         if self.humanframe:
             model = OfflineCompanion() if offline_mode() else HumanFrameModel(self.humanframe)
-            self.transcriber = None if offline_mode() else self.humanframe
+            self.transcriber = self.humanframe
+            if offline_mode():
+                try:
+                    status = self.humanframe.status()
+                    offline_speech = (status.get("capabilities", {}).get("transcription_local_only") is True
+                                      and status.get("llm", {}).get("transcription_mode") in ("local", "hybrid"))
+                except Exception:
+                    offline_speech = False
+                if not offline_speech:
+                    self.transcriber = None
         else:
             model = OpenAICompatibleModel.from_environment() or OfflineCompanion()
             self.transcriber = OpenAITranscriber.from_environment()
