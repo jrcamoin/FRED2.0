@@ -24,12 +24,18 @@ class HumanFrameIntegration:
             return self.client.audio.record_utterance(max_seconds=duration)
         return self.client.audio.record_wav(duration=duration)
 
+    def start_native_tracking(self):
+        caps = self.status().get("capabilities", {})
+        if caps.get("native_face_tracking") is True:
+            self.client.camera.track(autonomous=True)
+
     def track(self, preview=False):
         if not hasattr(self.client.camera, "track"):
             raise RemoteServiceError("Update Core and redeploy FRED for SDK face tracking.")
-        if not self.status().get("capabilities", {}).get("camera_tracking"):
+        caps = self.status().get("capabilities", {})
+        if not caps.get("camera_tracking"):
             raise RemoteServiceError("Update HumanFrame Core: this Runtime has no face tracking service.")
-        if self.status().get("capabilities", {}).get("native_face_tracking") is True:
+        if caps.get("native_face_tracking") is True:
             return self.client.camera.track(preview=preview, autonomous=True)
         return self.client.camera.track(preview=preview)
 

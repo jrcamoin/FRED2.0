@@ -497,6 +497,14 @@ def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile
                 with app._state_lock:app._state["audio_error"] = str(error)
                 stop.wait(5)
     threading.Thread(target=loop,daemon=True).start()
+    if app.humanframe is not None:
+        def start_camera():
+            try:
+                app.humanframe.start_native_tracking()
+            except Exception:
+                with app._state_lock:
+                    app._state["camera_error"] = "Native camera tracking could not start"
+        threading.Thread(target=start_camera, name="fred-camera-start", daemon=True).start()
     if head_server:threading.Thread(target=head_server.serve_forever,kwargs={"poll_interval":.5},daemon=True).start()
     if open_browser:threading.Timer(.5,lambda:webbrowser.open(f'{"https" if certfile else "http"}://{host}:{port}')).start()
     print(f'FRED running at {"https" if certfile else "http"}://{host}:{port}' + (f'; head at {"https" if certfile else "http"}://{host}:{head_port}' if head_server else '; head at /head'))

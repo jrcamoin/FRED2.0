@@ -109,3 +109,13 @@ curl -fsS http://127.0.0.1:8000/health
 ```
 
 Use a temporary data directory and an unused port in the manifest when testing locally; the provided manifest uses 8000 to fit the lab CM5 display launcher. Run project tests with `PYTHONPATH=src python -m pytest -q tests`. The original reminder tests assume a non-quiet local time; their result can be time-of-day dependent.
+
+### Native services in FRED 0.3.1
+
+A foreground FRED launch asks Core to start native tracking when the Runtime
+advertises the capability. Core continues detecting faces without a browser poll.
+The head page reads the latest gaze and requests a preview only when visible.
+Home revokes the session and stops the worker. Voice turns use Silero endpointing
+when advertised and retain fixed-duration SDK recording on earlier releases.
+Offline FRED requests local-only transcription and uses its offline companion
+for replies. See Core's configuration guide for model provisioning and privacy.
