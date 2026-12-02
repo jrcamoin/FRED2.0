@@ -25,8 +25,8 @@ function gaze(u = 0, v = 0) {
 
 function displayGaze(u = 0, v = 0) {
   // Boost small camera offsets for a clearly visible display response.
-  const x = Math.max(-1, Math.min(1, u * 1.8));
-  const y = Math.max(-1, Math.min(1, v * 1.8));
+  const x = Math.max(-1, Math.min(1, u * 1.15));
+  const y = Math.max(-1, Math.min(1, v * 1.05));
   face.style.setProperty('--gx', `${x * 22}px`);
   face.style.setProperty('--gy', `${y * 14}px`);
   face.style.setProperty('--px', `${x * 80}%`);

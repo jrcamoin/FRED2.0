@@ -18,8 +18,8 @@
             !Number.isFinite(data.u) || !Number.isFinite(data.v) ||
             Math.abs(data.u) > 1 || Math.abs(data.v) > 1) return;
         lastMessage = performance.now();
-        const x = Math.max(-1, Math.min(1, data.u * 1.8));
-        const y = Math.max(-1, Math.min(1, data.v * 1.8));
+        const x = Math.max(-1, Math.min(1, data.u * 1.15));
+        const y = Math.max(-1, Math.min(1, data.v * 1.05));
         face.style.setProperty('--gx', `${x * 22}px`);
         face.style.setProperty('--gy', `${y * 14}px`);
         face.style.setProperty('--px', `${x * 80}%`);
