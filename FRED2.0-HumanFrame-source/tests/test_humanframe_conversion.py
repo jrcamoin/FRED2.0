@@ -44,6 +44,14 @@ class HumanFrameConversionTests(unittest.TestCase):
             bridge.track()
         sdk.camera.track.assert_not_called()
 
+    def test_camera_preview_stream_uses_authorized_core_sdk(self):
+        sdk = Mock()
+        sdk.status.return_value = {"capabilities": {"camera_tracking": True}}
+        sdk.camera.stream.return_value = "stream-response"
+        bridge = HumanFrameIntegration(sdk)
+        self.assertEqual(bridge.camera_stream(), "stream-response")
+        sdk.camera.stream.assert_called_once_with()
+
     def test_duration_is_bounded(self):
         bridge = HumanFrameIntegration(Mock())
         for duration in (0, 11, -1):

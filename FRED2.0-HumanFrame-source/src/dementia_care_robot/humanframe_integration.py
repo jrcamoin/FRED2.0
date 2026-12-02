@@ -39,6 +39,13 @@ class HumanFrameIntegration:
             return self.client.camera.track(preview=preview, autonomous=True)
         return self.client.camera.track(preview=preview)
 
+    def camera_stream(self):
+        if not hasattr(self.client.camera, "stream"):
+            raise RemoteServiceError("Update Core and redeploy FRED for camera streaming.")
+        if not self.status().get("capabilities", {}).get("camera_tracking"):
+            raise RemoteServiceError("Update HumanFrame Core: camera streaming is unavailable.")
+        return self.client.camera.stream()
+
     def say(self, text):
         """Speaker port used by conversation and scheduled reminders."""
         return self.client.audio.speak(text, wait=False, replace=True)
