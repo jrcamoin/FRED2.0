@@ -171,3 +171,13 @@ test('speech applies saved preference and tolerates unavailable storage', () => 
   context.localStorage.getItem = () => { throw Error('Storage blocked'); };
   assert.equal(context.window.fredApplyVoice({}).voice.voiceURI, 'alex');
 });
+
+test('speech applies a saved speaking pace and limits unsupported values', () => {
+  let savedRate = '0.85';
+  const context = {window:{speechSynthesis:{getVoices:() => []}}, navigator:{language:'en-US'},
+    localStorage:{getItem: key => key === 'fredVoiceRate' ? savedRate : ''}};
+  vm.runInNewContext(source, context);
+  assert.equal(context.window.fredApplyVoice({}).rate, 0.85);
+  savedRate = '3';
+  assert.equal(context.window.fredApplyVoice({}).rate, 1.1);
+});

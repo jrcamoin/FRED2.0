@@ -1,5 +1,9 @@
 # FRED hardware integration
 
+See the [purchased-parts compatibility audit](PARTS_COMPATIBILITY.md) for all
+22 supplied items, the Waveshare carrier, power blockers and mechanical checks.
+The assembly has not yet passed physical compatibility testing.
+
 ## Recommended roles
 
 | Part | Role |

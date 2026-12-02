@@ -13,10 +13,15 @@ function fredChooseVoice(voices, gender, language, voiceURI) {
 }
 if (typeof window !== 'undefined') {
   window.fredApplyVoice = utterance => {
-    let gender = 'male', voiceURI = '';
-    try { gender = localStorage.getItem('fredVoiceGender') || 'male'; voiceURI = localStorage.getItem('fredVoiceURI') || ''; } catch (_) {}
+    let gender = 'male', voiceURI = '', rate = 0.95;
+    try {
+      gender = localStorage.getItem('fredVoiceGender') || 'male';
+      voiceURI = localStorage.getItem('fredVoiceURI') || '';
+      rate = Number(localStorage.getItem('fredVoiceRate')) || 0.95;
+    } catch (_) {}
     const voice = fredChooseVoice(window.speechSynthesis?.getVoices?.() || [], gender, navigator.language, voiceURI);
     if (voice) { utterance.voice = voice; utterance.lang = voice.lang; }
+    utterance.rate = Math.min(1.1, Math.max(0.8, rate));
     return utterance;
   };
 }
@@ -241,9 +246,11 @@ if (typeof document !== 'undefined') (() => {
 if (typeof document !== 'undefined') (() => {
   const container = document.getElementById('fredVoiceSettings');
   if (!container) return;
-  container.innerHTML = '<label>FRED’s voice <select id="fredVoiceGender"><option value="male">Male</option><option value="female">Female</option></select></label><label>Installed voice <select id="fredVoiceURI"><option value="">Automatic</option></select></label><p id="fredVoiceHint" role="status"></p>';
+  container.innerHTML = '<label>FRED’s voice <select id="fredVoiceGender"><option value="male">Male</option><option value="female">Female</option></select></label><label>Installed voice <select id="fredVoiceURI"><option value="">Automatic</option></select></label><label>Speaking pace <select id="fredVoiceRate"><option value="0.85">Gentle</option><option value="0.95">Relaxed</option><option value="1">Normal</option><option value="1.1">Brisk</option></select></label><button type="button" id="fredVoicePreview">Preview voice</button><p id="fredVoiceHint" role="status"></p>';
   const gender = document.getElementById('fredVoiceGender');
   const voice = document.getElementById('fredVoiceURI');
+  const rate = document.getElementById('fredVoiceRate');
+  const preview = document.getElementById('fredVoicePreview');
   const hint = document.getElementById('fredVoiceHint');
   function read(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
   function save(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
@@ -253,12 +260,22 @@ if (typeof document !== 'undefined') (() => {
     voice.replaceChildren(new Option('Automatic', ''));
     voices.forEach(item => voice.add(new Option(`${item.name} (${item.lang})`, item.voiceURI)));
     voice.value = read('fredVoiceURI') || '';
+    rate.value = read('fredVoiceRate') || '0.95';
+    if (!rate.value) rate.value = '0.95';
     const chosen = fredChooseVoice(voices, gender.value, navigator.language, voice.value);
     hint.textContent = chosen ? `Using ${chosen.name}. Applies to the next reply.`
       : 'No matching voice available yet. Using the browser default; choose an installed voice or add one in your device settings.';
   }
   gender.onchange = () => { save('fredVoiceGender', gender.value); save('fredVoiceURI', ''); refresh(); };
   voice.onchange = () => { save('fredVoiceURI', voice.value); refresh(); };
+  rate.onchange = () => save('fredVoiceRate', rate.value);
+  preview.onclick = () => {
+    if (!window.speechSynthesis) { hint.textContent = 'Speech playback is unavailable in this browser.'; return; }
+    window.speechSynthesis.cancel();
+    const utterance = window.fredApplyVoice(new SpeechSynthesisUtterance('Hello, I’m FRED. Let’s take our time.'));
+    utterance.onerror = () => { hint.textContent = 'Preview failed. Check your speaker and installed voices.'; };
+    window.speechSynthesis.speak(utterance);
+  };
   window.speechSynthesis?.addEventListener?.('voiceschanged', refresh);
   addEventListener('storage', refresh);
   refresh();

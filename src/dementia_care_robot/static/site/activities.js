@@ -56,7 +56,9 @@
   function speakPrompt(message) {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(message));
+    const utterance = new SpeechSynthesisUtterance(message);
+    window.fredApplyVoice?.(utterance);
+    window.speechSynthesis.speak(utterance);
   }
 
   function shuffle(items) {

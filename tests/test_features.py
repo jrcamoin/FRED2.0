@@ -188,6 +188,21 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(reply)
         self.assertEqual(self.notifier.assessments, [])
 
+    def test_date_and_time_use_device_clock_without_asking_model(self):
+        class WrongDateModel:
+            def reply(self, history, profile=None):
+                raise AssertionError("Date questions must not reach the model")
+
+        service = ConversationService(self.store, WrongDateModel(), self.notifier)
+        at = datetime(2026, 11, 12, 15, 7, tzinfo=UTC)
+        local = at.astimezone()
+        for question in ("What day is it?", "What's today's date?", "What is the date today?"):
+            reply, risk = service.respond(question, at)
+            self.assertEqual(reply, f"Today is {local.strftime('%A, %B')} {local.day}, {local.year}.")
+            self.assertEqual(risk, RiskLevel.ROUTINE)
+        reply, _ = service.respond("What time is it?", at)
+        self.assertEqual(reply, f"It is {local.strftime('%I:%M %p').lstrip('0')}.")
+
     def test_configured_model_error_is_not_replaced_with_offline_reply(self):
         class BrokenModel:
             def reply(self, history, profile=None):
@@ -280,7 +295,7 @@ class FeatureTests(unittest.TestCase):
             def reply(self, history, profile=None): self.history = history; return "Hello."
 
         model = CapturingModel()
-        ConversationService(self.store, model, self.notifier).respond("What time is it?", at)
+        ConversationService(self.store, model, self.notifier).respond("Hello FRED", at)
         self.assertNotEqual(model.history[0].role, "system")
 
     def test_medication_memory_is_never_injected(self):

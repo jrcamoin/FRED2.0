@@ -1,31 +1,21 @@
 # Compute Module 5 build integration
 
-This is the integration record for the parts acquired from 16 September to
-6 October 2026. It identifies what can be assembled and tested now. Exact
-part numbers and ratings must be recorded before final power wiring or servo
-calibration.
-
-## Parts and intended roles
-
-| Received | Parts | Planned role and check |
-|---|---|---|
-| 2026-09-16 | Perf board, JST connectors | Prototype low-current signal distribution only until board trace and connector series/current ratings are known. Identify connector polarity and keying on both ends. |
-| 2026-09-16 | Raspberry Pi Camera | Head-mounted CSI camera. Record camera model and ribbon type; test through `rpicam-hello --list-cameras`. |
-| 2026-09-16 | Raspberry Pi Compute Module 5 and I/O board | Main computer and camera/display carrier. Record the I/O board model: CM5IO and CM4IO have different power inputs. |
-| 2026-09-22 | M2.5 heat-set inserts, servos, universal joints, axles, bushings, pins | Neck drive and supports. Record servo model, quantity, stall current, pulse range, torque, horn geometry, and allowed travel. Hand-check the assembled joint with power off. |
-| 2026-09-24 | M6 heat-set inserts, cotter pin assortment, washers | Frame fasteners and retained shafts. Confirm material, insert dimensions, load path, washer clearance, and positive retention. |
-| 2026-09-26 | M6 × 20 fasteners | Frame assembly. Check thread engagement and interference with wiring and moving parts. |
-| 2026-10-06 | 5 V and 6 V voltage regulators, higher-current 12 V supply | Separate, rated power rails after input/output polarity, current, cooling, and connector ratings are verified. |
+The current purchase baseline is the [22-item compatibility audit](PARTS_COMPATIBILITY.md),
+reviewed 2026-11-17. It supersedes earlier assumptions about the official CM5IO
+and separate fixed 5 V / 6 V regulators. The linked carrier appears to be
+Waveshare CM5-IO-BASE-A; confirm its silkscreen and revision before wiring.
+The supplied list contains one buck-converter purchase, not two verified rails.
 
 ## Power decision before connecting anything
 
-The **official Compute Module 5 I/O board takes 5 V through USB-C**. Its two
-HDMI outputs and two combined camera/display connectors suit the planned two
-LCDs plus one CSI camera. The older CM4 I/O board has a 12 V barrel input;
-that distinction matters here. **Do not apply the 12 V supply to a CM5IO
-USB-C input or GPIO header.** See [Raspberry Pi Compute Module hardware](https://www.raspberrypi.com/documentation/computers/compute-module.html).
+The identified Waveshare CM5-IO-BASE-A specifies **5 V / 5 A USB-C power**.
+Its second HDMI output uses an FFC adapter; it is not a second full-size socket.
+Do not apply 12 V to the carrier USB-C input or GPIO. Use the
+[Waveshare carrier documentation](https://www.waveshare.com/wiki/CM5-IO-BASE-A),
+not official CM5IO jumper locations. The purchased LM2596-type buck is not
+approved for the computer's 5 A supply or the two-servo rail.
 
-Initial bring-up uses a suitable standalone 5 V USB-C supply for the CM5IO.
+Initial bring-up uses a suitable standalone 5 V USB-C supply for the Waveshare carrier.
 Keep the new 12 V supply disconnected from the computer. A later integrated
 power design may use the 12 V supply as an upstream bus **only after** the
 regulators' input ranges, output current, protection, thermal performance, and
@@ -33,7 +23,7 @@ the I/O board's power-entry method are confirmed. The proposed branches are:
 
 ```text
 12 V supply (future, after ratings and protection are verified)
-  ├── 5 V regulator → rated 5 V loads, possibly CM5IO via a validated USB-C power path
+  ├── 5 V regulator → rated 5 V loads, possibly the carrier via a validated USB-C power path
   └── 6 V regulator → servo power, if the actual servos specify 6 V
 
 Pico PWM signals → servo signal pins (only after calibration)
@@ -45,7 +35,7 @@ an unidentified JST connector, or thin signal wire as an unverified main
 power bus. Size conductors, fuses, connectors, and regulators using measured
 peak load and servo **stall** current, not idle current. Check polarity with
 a meter before attaching the CM5, Pico, camera, displays, or servos.
-The official CM5IO can use a 1.8 V or 3.3 V GPIO reference; check its selected
+Verify whether the carrier revision uses a 1.8 V or 3.3 V GPIO reference; check its selected
 setting before any direct GPIO connection to the 3.3 V Pico or another part.
 The current Pi-to-Pico connection is USB, so it does not require a direct
 GPIO signal wire.
@@ -53,9 +43,8 @@ GPIO signal wire.
 ## CSI camera bring-up
 
 With all power disconnected, attach the camera to a compatible CAM/DISP port
-using the correct 22-pin adapter/ribbon. On the official CM5IO, CAM/DISP1
-requires the J6 jumpers shown on the board. Confirm this against the exact
-carrier and camera before fitting jumpers. See [Raspberry Pi camera connection](https://www.raspberrypi.com/documentation/accessories/camera.html)
+using the correct 22-pin adapter/ribbon. Use the Waveshare revision-specific camera configuration. Do not apply
+official CM5IO J6 jumper instructions to this carrier. See [Raspberry Pi camera connection](https://www.raspberrypi.com/documentation/accessories/camera.html)
 and [Compute Module camera setup](https://www.raspberrypi.com/documentation/computers/compute-module.html).
 
 After boot:
@@ -78,9 +67,9 @@ the selected sensor. See [Raspberry Pi camera software](https://www.raspberrypi.
 1. Assemble axles, bushings, universal joints, washers, and retaining pins
    without servos or power. Check full travel by hand for binding, pinch
    points, loose shafts, and cable snagging.
-2. Mount one servo and verify its model and rail voltage. Measure current at
-   free motion and stall under controlled bench conditions; confirm the 6 V
-   regulator and connector ratings cover all servos together.
+2. Mount one servo and verify its model and rail voltage. Obtain manufacturer stall-current data and verify
+   current under controlled, current-limited loading; do not lock an unknown
+   servo. Confirm the regulator and connectors cover both servos together.
 3. With the horn detached, determine safe center and pulse endpoints. Record
    the mechanical angle limits with the horn and linkage installed.
 4. Fill `SERVO_CALIBRATION` in [`firmware/pico/main.py`](../firmware/pico/main.py)
@@ -112,7 +101,7 @@ those depend on the exact model.
 
 ## First powered milestone
 
-Power only the CM5IO from its validated 5 V USB-C supply. Confirm both LCDs,
+Power only the identified carrier from its validated 5 V USB-C supply. Confirm both LCDs,
 audio, and the CSI camera. Then connect the Pico over USB with servo output
 disabled. Test the HELP and ACTION switches. Add the separate servo rail and
 one calibrated actuator only after the power and mechanical records above are

@@ -19,7 +19,7 @@ function gaze(u = 0, v = 0) {
   if (Date.now() - lastNeck > 350) {
     lastNeck = Date.now();
     fetch('/api/neck', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({pan: u * 55, tilt: v * 24, speed: 70})}).catch(() => {});
+      body: JSON.stringify({pan: -u * 55, tilt: v * 24, speed: 70})}).catch(() => {});
   }
 }
 
@@ -71,8 +71,8 @@ async function tick() {
       });
       if (detected.length) {
         const box = detected[0];
-        // A front-facing camera reverses the viewer's left and right.
-        const u = Math.max(-1, Math.min(1, 1 - 2 * (box.x + box.width / 2) / canvas.width));
+        // The eye display follows the raw camera image horizontally.
+        const u = Math.max(-1, Math.min(1, 2 * (box.x + box.width / 2) / canvas.width - 1));
         const v = Math.max(-1, Math.min(1, 2 * (box.y + box.height / 2) / canvas.height - 1));
         gaze(u, v); status.textContent = `Tracking ${detected.length} face${detected.length === 1 ? '' : 's'}.`;
       } else { gaze(); status.textContent = 'Camera on. No face detected.'; }

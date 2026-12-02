@@ -7,6 +7,11 @@ validated on the assembled robot.
 
 ## 1. Connect and check hardware
 
+For the purchased Waveshare CM5-IO-BASE-A, HDMI1 requires its verified FFC
+adapter; a DSI ribbon or an unverified HDMI connector is not a substitute.
+See the [parts audit](../../docs/PARTS_COMPATIBILITY.md). Power the carrier
+through a validated 5 V / 5 A USB-C path.
+
 Connect both LCDs before boot. A touchscreen may also need a USB data
 cable. HDMI carries video and possibly speaker audio **from** the Pi; it does
 not carry microphone audio back to the Pi. A microphone plugged into an LCD
