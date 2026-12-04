@@ -15,6 +15,17 @@ from .safety import SafetyPolicy
 from .storage import SQLiteStore
 
 
+def _clock_reply(text: str, now: datetime) -> str | None:
+    """Answer direct clock questions from the device, independent of the model."""
+    question = text.strip().lower()
+    local = now.astimezone()
+    if re.fullmatch(r"(?:what(?:'s| is) (?:today'?s |the )?(?:day|date)(?: is (?:it|today)| today)?|what day is (?:it|today)|today'?s date)[?.! ]*", question):
+        return f"Today is {local.strftime('%A, %B')} {local.day}, {local.year}."
+    if re.fullmatch(r"(?:what(?:'s| is) (?:the )?time(?: now)?|what time is it|current time)[?.! ]*", question):
+        return f"It is {local.strftime('%I:%M %p').lstrip('0')}."
+    return None
+
+
 class OfflineCompanion:
     """Predictable fallback used when no remote language model is configured."""
 
@@ -59,10 +70,9 @@ class OfflineCompanion:
             ):
                 if re.search(pattern, last):
                     return f"Your care profile says: {value}" if value.strip() else "There is no saved detail about that yet. Your caregiver can add it in the Care Profile below."
-        if re.search(r"\bwhat (?:day|date) is it\b", last):
-            return f"Today is {datetime.now().astimezone().strftime('%A, %B %-d, %Y')}."
-        if re.search(r"\bwhat time is it\b", last):
-            return f"It is {datetime.now().astimezone().strftime('%-I:%M %p')}."
+        clock_reply = _clock_reply(last, datetime.now(UTC))
+        if clock_reply:
+            return clock_reply
         if re.search(r"\b(thirsty|drink|water)\b", last):
             return "If it is safe for you to do so, try checking the kitchen for a glass of water. If you need help getting a drink, ask your support person."
         if re.search(r"\b(hungry|food|something to eat|meal)\b", last):
@@ -141,12 +151,14 @@ class ConversationService:
         else:
             if assessment.risk is RiskLevel.CAREGIVER:
                 self.notifier.notify(assessment)
-            history = self.store.conversation()
-            memories = self._relevant_memories(text)
-            if memories:
-                instruction = "Caregiver-approved memories (use only when relevant; do not infer beyond them):\n" + "\n".join(f"- {memory}" for memory in memories)
-                history = [ConversationTurn("system", instruction, at)] + history
-            reply = self.model.reply(history, self.store.care_profile())
+            reply = _clock_reply(text, at)
+            if reply is None:
+                history = self.store.conversation()
+                memories = self._relevant_memories(text)
+                if memories:
+                    instruction = "Caregiver-approved memories (use only when relevant; do not infer beyond them):\n" + "\n".join(f"- {memory}" for memory in memories)
+                    history = [ConversationTurn("system", instruction, at)] + history
+                reply = self.model.reply(history, self.store.care_profile())
         self.store.append_turn(ConversationTurn("assistant", reply, at))
         return reply, assessment.risk
 

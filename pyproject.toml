@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dementia-care-robot"
-version = "0.3.1"
+version = "0.3.3"
 description = "Safety-first, hardware-neutral foundation for an assistive dementia care robot"
 readme = "README.md"
 requires-python = ">=3.11"

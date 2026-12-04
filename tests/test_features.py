@@ -191,6 +191,23 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(reply)
         self.assertEqual(self.notifier.assessments, [])
 
+    def test_device_clock_replies_without_a_model(self):
+        class UnavailableModel:
+            def reply(self, history, profile=None):
+                raise AssertionError("Clock questions should not call the model")
+
+        service = ConversationService(self.store, UnavailableModel(), self.notifier)
+        at = datetime(2026, 12, 4, 15, 25, tzinfo=UTC)
+        local = at.astimezone()
+        for question, expected in (
+            ("What time is it?", f"It is {local.strftime('%I:%M %p').lstrip('0')}."),
+            ("What's today's date?", f"Today is {local.strftime('%A, %B')} {local.day}, {local.year}."),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(service.respond(question, at), (expected, RiskLevel.ROUTINE))
+                self.assertEqual(self.store.conversation()[-1].content, expected)
+        self.assertEqual(self.notifier.assessments, [])
+
     def test_configured_model_error_is_not_replaced_with_offline_reply(self):
         class BrokenModel:
             def reply(self, history, profile=None):
@@ -283,8 +300,9 @@ class FeatureTests(unittest.TestCase):
             def reply(self, history, profile=None): self.history = history; return "Hello."
 
         model = CapturingModel()
-        ConversationService(self.store, model, self.notifier).respond("What time is it?", at)
-        self.assertNotEqual(model.history[0].role, "system")
+        ConversationService(self.store, model, self.notifier).respond("Tell me a joke.", at)
+        self.assertEqual(model.history[-1].content, "Tell me a joke.")
+        self.assertTrue(all(turn.role != "system" for turn in model.history))
 
     def test_medication_memory_is_never_injected(self):
         at = datetime.now(UTC)
