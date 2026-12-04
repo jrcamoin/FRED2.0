@@ -108,20 +108,36 @@ To test without making any paid API calls, keep the saved key and explicitly sta
 dementia-care-robot web --offline
 ```
 
-For generated replies without API charges, run the installed Ollama service and use local AI mode:
+### On-device AI
+
+FRED can listen, generate replies, and speak using local models. Install [Ollama](https://ollama.com/download) separately and use a Python 3.11 virtual environment for the speech dependencies. Download the models once while connected to the internet.
 
 ```bash
-ollama serve
+python -m pip install -e '.[local-ai]'
+hf download Systran/faster-whisper-base.en --local-dir data/models/whisper-base.en
+python -m piper_tts.download_voices --data-dir data/models en_US-lessac-medium
+```
+
+Start Ollama with cloud features disabled. If Ollama already runs as a desktop app or service, disable cloud features in that installation and restart it instead. [Ollama cloud settings](https://docs.ollama.com/cloud/faq)
+
+```bash
+OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+In another terminal, with the same Python environment active:
+
+```bash
+ollama pull llama3.2:3b
 dementia-care-robot web --local-ai
 ```
 
-Local AI mode defaults to `llama3.2:3b`. Override it with `ROBOT_LOCAL_MODEL` when another Ollama model is installed. Safety screening still happens locally before the model is called.
+Open `http://127.0.0.1:8080/app` and choose **Start speaking**. On the head display, open **Voice settings** and choose **Tap to speak**. Stop recording to send the clip. Local AI uses push-to-talk, with typed chat also available on the companion page. The default transcription model and voice are English.
 
-In offline testing mode, the **Hold to speak** button uses the browser's built-in speech recognition and sends only the resulting text to the local companion. This makes no OpenAI API calls. Browser speech recognition availability and whether processing stays on-device depend on the browser and operating system.
+Faster Whisper transcribes the clip, FRED applies the same safety checks and caregiver profile, Ollama generates the reply, and Piper returns WAV audio to the display. The speech models load on first use. Recorded audio is processed in memory and conversation text follows FRED’s existing history and clearing controls. Separately configured caregiver alerts may still use the network.
 
-Press and hold **Hold to talk**, speak, and release. The browser sends that single clip to the local server, which transcribes it, safety-checks the text, generates a response, and returns it to the tablet. The tablet displays both sides and reads FRED's response aloud. There is no always-on recording.
+Set `ROBOT_LOCAL_MODEL` to another installed Ollama model. Larger models can increase response time and memory usage. Set `ROBOT_LOCAL_WHISPER_PATH` or `ROBOT_LOCAL_PIPER_PATH` to override the default model locations under the selected data directory. The Piper voice needs its adjacent `.onnx.json` file. [Faster Whisper](https://github.com/SYSTRAN/faster-whisper) · [Piper](https://github.com/OHF-Voice/piper1-gpl)
 
-Conversation text and recorded clips are sent to the configured provider only when `ROBOT_LLM_API_KEY` is present. Audio is not saved locally, but the transcript is retained in the local conversation history until **Clear private conversation** is pressed. Explicit danger or distress is screened before the conversation model call; urgent messages use a fixed safety response. API failures are reported rather than disguised as generated replies. For a real deployment, replace the `.env` key with a device secret store and obtain explicit consent before sending data remotely.
+To verify an installation, disconnect internet access while keeping the browser connected to FRED, send a typed greeting, then record a short question and confirm that FRED displays the transcript and plays its reply. For the built-in companion demo, `--offline` uses canned replies and may use browser speech recognition, whose processing location depends on the browser.
 
 ## Display on a tablet
 

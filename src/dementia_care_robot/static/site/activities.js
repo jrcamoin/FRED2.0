@@ -53,7 +53,16 @@
   let round = 0;
   let selectedTrackTitle = '';
 
+  function stopPrompt() {
+    if (window.fredStopLocalSpeech) window.fredStopLocalSpeech();
+    else window.speechSynthesis?.cancel();
+  }
+
   function speakPrompt(message) {
+    if (window.fredSpeakLocal) {
+      window.fredSpeakLocal(message).catch(() => {});
+      return;
+    }
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(message);
@@ -312,7 +321,7 @@
 
   function selectMode(selected) {
     if (selected !== 'music') musicPlayer.pause();
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    stopPrompt();
     mode = selected;
     round++;
     chooser.hidden = true;
@@ -362,7 +371,7 @@
   tabs.forEach(tab => tab.addEventListener('click', () => selectMode(tab.dataset.activity)));
   back.addEventListener('click', () => {
     musicPlayer.pause();
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    stopPrompt();
     mode = '';
     round++;
     chooser.hidden = false;
@@ -382,7 +391,7 @@
     musicPlayer.pause();
     musicPlayer.src = track.dataset.src;
     selectedTrackTitle = track.dataset.title;
-    musicIntroduce.hidden = !('speechSynthesis' in window);
+    musicIntroduce.hidden = !window.fredSpeakLocal && !('speechSynthesis' in window);
     musicStatus.textContent = `Now playing: ${track.dataset.title}`;
     document.querySelectorAll('.music-track').forEach(item => item.setAttribute('aria-pressed', String(item === track)));
     musicPlayer.play().catch(() => { musicStatus.textContent = `Ready to play: ${track.dataset.title}. Press play in the player.`; });

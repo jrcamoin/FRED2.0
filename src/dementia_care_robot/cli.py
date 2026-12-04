@@ -40,7 +40,7 @@ def main() -> None:
     web.add_argument("--pico", help="Pico USB serial device, or auto to discover it")
     mode = web.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="disable model API calls and use the built-in testing companion")
-    mode.add_argument("--local-ai", action="store_true", help="generate replies locally with Ollama (default model: llama3.2:3b)")
+    mode.add_argument("--local-ai", action="store_true", help="use on-device Ollama chat, Whisper transcription, and Piper voice")
     args = parser.parse_args()
     if args.command == "demo":
         run_demo()

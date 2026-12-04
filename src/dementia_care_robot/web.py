@@ -12,9 +12,11 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from .api_errors import RemoteServiceError
 from .adapters import ConsoleSpeaker
+from .config import local_ai_mode, offline_mode
 from .conversation import ConversationService, OfflineCompanion, OpenAICompatibleModel
 from .coordinator import CareCoordinator
 from .hardware import PicoBridge
+from .local_voice import LocalVoice
 from .models import Assessment, CareProfile, CaregiverContact, FamiliarMedia, Reminder, ReminderStatus, ResponseFeedback, RiskLevel
 from .notifications import DeliveryNotifier
 from .scheduler import ReminderScheduler
@@ -29,21 +31,26 @@ def caregiver_auth_enabled():
     """Require caregiver sign-in on deployed devices."""
     return os.environ.get("ROBOT_CAREGIVER_AUTH_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
-def _layout(title, body, caregiver=False, activities=False):
+def _layout(title, body, caregiver=False, activities=False, local_ai=False):
     links = '<a href="/">Human Frame Robotics ↗</a><a href="/fred">Meet FRED</a>'
     links += f'<a href="/app" {"aria-current=page" if not caregiver and not activities else ""}>Companion</a>'
     links += f'<a href="/activities" {"aria-current=page" if activities else ""}>Activities</a>'
     links += f'<a href="/caregiver" {"aria-current=page" if caregiver else ""}>Caregiver</a>'
     mode = "Caregiver workspace" if caregiver else "Activities with FRED" if activities else "Your companion space"
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#263f36"><title>{html.escape(title)} · Human Frame Robotics</title><style>{CSS}</style><link rel="stylesheet" href="/static/site/app.css"></head><body class="{'caregiver' if caregiver else 'resident'}"><a class="skip-link" href="#main">Skip to content</a><header><a class="app-brand" href="/app"><span class="fred-icon" aria-hidden="true">••</span><span>FRED<small>by Human Frame Robotics</small></span></a><nav class="actions" aria-label="App navigation">{links}</nav></header><main id="main"><div class="workspace-label"><span>{mode}</span><span>Local prototype</span></div>{body}</main><footer class="app-footer"><span>Human Frame Robotics · Thoughtfully connected.</span><a href="/fred">About FRED</a></footer></body></html>'''.encode()
+    return f'''<!doctype html><html lang="en" data-local-ai="{str(local_ai).lower()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#263f36"><title>{html.escape(title)} · Human Frame Robotics</title><style>{CSS}</style><link rel="stylesheet" href="/static/site/app.css"></head><body class="{'caregiver' if caregiver else 'resident'}"><a class="skip-link" href="#main">Skip to content</a><header><a class="app-brand" href="/app"><span class="fred-icon" aria-hidden="true">••</span><span>FRED<small>by Human Frame Robotics</small></span></a><nav class="actions" aria-label="App navigation">{links}</nav></header><main id="main"><div class="workspace-label"><span>{mode}</span><span>Local prototype</span></div>{body}</main><footer class="app-footer"><span>Human Frame Robotics · Thoughtfully connected.</span><a href="/fred">About FRED</a></footer></body></html>'''.encode()
 
 class RobotApplication:
     def __init__(self,data_dir:Path,pico_device=None):
         data_dir.mkdir(parents=True,exist_ok=True); self.data_dir=data_dir; self.media_dir=data_dir/"media"; self.media_dir.mkdir(exist_ok=True)
         self.secrets=DeviceSecrets(data_dir); self.store=SQLiteStore(data_dir/"robot.db",self.secrets)
         self.notifier=DeliveryNotifier(self.store); self.scheduler=ReminderScheduler(self.store,CareCoordinator(ConsoleSpeaker(),self.notifier))
-        model=OpenAICompatibleModel.from_environment() or OfflineCompanion(); self.generated_responses=isinstance(model,OpenAICompatibleModel); self.response_mode="online" if self.generated_responses else "offline"
-        self.conversation=ConversationService(self.store,model,self.notifier); self.transcriber=OpenAITranscriber.from_environment(); self.server_transcription=self.transcriber is not None
+        self.local_voice = LocalVoice(data_dir) if local_ai_mode() and not offline_mode() else None
+        model = OpenAICompatibleModel.from_environment() or OfflineCompanion()
+        self.generated_responses = isinstance(model, OpenAICompatibleModel)
+        self.response_mode = "local" if self.local_voice else "online" if self.generated_responses else "offline"
+        self.conversation = ConversationService(self.store, model, self.notifier)
+        self.transcriber = self.local_voice or OpenAITranscriber.from_environment()
+        self.server_transcription = self.transcriber is not None
         self.started_at=datetime.now(UTC); self.pico=PicoBridge(pico_device,self._hardware_event) if pico_device else None
         self._state_lock=threading.Lock(); self._state={"state":"idle","emotion":"calm","sequence":0,"speech":"","pan":0.0,"tilt":0.0}
         if self.pico:self.pico.start()
@@ -103,8 +110,10 @@ def _page(app,notice=""):
     notice_html=f'<div class=notice>{html.escape(notice)}</div>' if notice else ''
     voice_hint='You can also type below.' if app.server_transcription else 'Press Start speaking, or type a message below.'
     body=f'{notice_html}{reminder}<div class="grid"><section class="card"><div class="companion-heading"><span class="fred-icon" aria-hidden="true">••</span><div><p class="eyebrow">A moment together</p><h1>Hello. I’m FRED,<br>your robot helper.</h1></div></div><button class="talk" id="talkButton" data-server-transcription="{str(app.server_transcription).lower()}">Start speaking</button><p id="voiceStatus" class="muted" role="status">{voice_hint}</p><div class="chat" id="chat" role="log" aria-label="Conversation with FRED" aria-live="polite">{chat}</div><form id="messageForm"><label class="sr-only" for="messageInput">Your message to FRED</label><input id="messageInput" required maxlength="2000" placeholder="Ask FRED something"><button>Send message →</button></form><form class="clear-form" method="post" action="/conversation/clear" onsubmit="return confirm(\'Clear this conversation from FRED?\')"><button class="danger">Clear conversation</button></form></section><aside><section class="card"><h2>Familiar photos</h2><div class="gallery">{gallery}</div></section><section class="card"><h2>Need a person?</h2><p>Press the physical HELP button on FRED.</p></section></aside></div><script>{_resident_js()}</script>'
-    body += '<script src="/static/site/wake-voice.js" defer></script><p><a class="button" href="/activities">Play and learn together →</a></p><p><a href="/test">Camera and hands-free laptop test</a></p>'
-    return _layout("FRED",body)
+    body += '<script src="/static/site/wake-voice.js" defer></script><p><a class="button" href="/activities">Play and learn together →</a></p>'
+    if not app.local_voice:
+        body += '<p><a href="/test">Camera and hands-free laptop test</a></p>'
+    return _layout("FRED", body, local_ai=bool(app.local_voice))
 
 def _activities_page(app):
     """Offer optional, low-pressure activities without recording answers."""
@@ -125,12 +134,12 @@ def _activities_page(app):
     <section class="card activity-panel" id="activity-panel" aria-labelledby="activity-title" hidden><h2 id="activity-title">Find a pair</h2><p id="activity-instructions">Tap two cards to find pictures that match.</p><div id="activity-content"></div><p id="activity-feedback" role="status" aria-live="polite"></p><button type="button" id="activity-next">New round</button></section>
     <section class="card activity-panel" id="familiar-photos" hidden><h2>Familiar photos</h2><p>Take your time looking together.</p><div class="gallery">{photo_cards}</div><p class="muted">It is okay if a memory does not come to mind. You can simply enjoy the photo.</p></section>
     <div id="puzzle-photos" hidden>{''.join(f'<img src="{html.escape(m.uri, quote=True)}" alt="{html.escape(m.description or m.title, quote=True)}">' for m in photos)}</div>
-    <p><a href="/app">← Back to FRED</a></p><script src="/static/site/activities.js" defer></script>'''
-    return _layout("Activities", body, activities=True)
+    <p><a href="/app">← Back to FRED</a></p><script src="/static/site/wake-voice.js" defer></script><script src="/static/site/activities.js" defer></script>'''
+    return _layout("Activities", body, activities=True, local_ai=bool(app.local_voice))
 
-def _head_page():
+def _head_page(local_ai=False):
     """Fullscreen expressive face for the head LCD; camera processing stays local."""
-    return b'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FRED head</title><style>
+    page = b'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FRED head</title><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#102720;color:#eef8f3;font-family:system-ui,sans-serif}.face{width:100vw;height:100vh;display:grid;place-items:center;position:relative;background:radial-gradient(circle at 50% 42%,#31584b,#102720 68%)}.eyes{display:flex;gap:13vw;transform:translate(var(--gx,0),var(--gy,0));transition:transform .18s ease}.eye{width:min(25vw,220px);height:min(31vw,270px);border-radius:48%;background:#eaf8f1;position:relative;box-shadow:0 0 45px #91d5b655}.pupil{position:absolute;width:35%;height:42%;border-radius:50%;background:#17382d;left:32%;top:29%}.mouth{position:absolute;top:72%;width:18vw;height:3.5vh;border-radius:0 0 90px 90px;border-bottom:1.7vh solid #d8eee4;transition:.2s}.label{position:absolute;bottom:2vh;opacity:.55;font-size:clamp(12px,2vw,20px)}.face.listening .eye{transform:scaleY(1.08)}.face.thinking .eyes{transform:translate(var(--gx,0),var(--gy,0)) rotate(-4deg)}.face.speaking .mouth{animation:talk .32s infinite alternate;height:8vh}.face.alert{background:radial-gradient(circle at 50% 42%,#70473e,#241915 70%)}.face.alert .pupil{transform:scale(.78)}.face.idle .eye{animation:blink 6s infinite}.face.off .eye{transform:scaleY(.08)}@keyframes blink{0%,45%,49%,100%{transform:scaleY(1)}47%{transform:scaleY(.06)}}@keyframes talk{to{height:3vh;transform:scaleX(.7)}}.tracking-controls{position:absolute;top:2vh;right:2vw;z-index:3;text-align:right}.tracking-controls button{font:inherit;padding:.4em .7em;border:0;border-radius:10px;background:#eaf8f1;color:#17382d}.tracking-controls p{font-size:14px;background:#102720cc;padding:.3em;max-width:320px}.tracking-preview{position:absolute;top:10vh;right:2vw;width:min(32vw,320px);aspect-ratio:4/3;z-index:3;border:2px solid #eaf8f1;border-radius:12px;overflow:hidden;background:#102720}.tracking-preview[hidden]{display:none}.tracking-preview video,.tracking-preview canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 
 .face{height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:9vh 5vw 3vh;gap:3vh}.eyes{grid-area:1/1;align-self:center;margin-bottom:8vh;gap:min(13vw,120px)}.eye{width:min(25vw,32vh,240px);height:min(32vw,40vh,300px);transition:height .35s,border-radius .35s}.pupil{transform:translate(var(--px,0%),var(--py,0%));transition:transform .11s ease-out}.pupil:after{content:"";position:absolute;top:16%;left:18%;width:25%;height:21%;border-radius:50%;background:#ffffffb8}.mouth{grid-area:1/1;position:relative;top:auto;align-self:end;margin-bottom:2vh;width:min(19vw,180px);height:5vh;border-bottom-width:1vh}.label{top:3vh;left:4vw;bottom:auto;letter-spacing:.18em;font-size:14px}.tracking-controls{top:2vh;right:4vw}.tracking-controls p{font-size:12px;margin:.35em 0;max-width:45vw}.tracking-controls button{background:transparent;color:#b8d3c6;font-size:12px}.tracking-preview{top:12vh;width:min(30vw,220px)}.head-actions{grid-area:2/1;width:min(100%,760px);text-align:center;z-index:2}.head-actions p{margin:.4em 0;font-size:clamp(13px,2vw,20px);color:#c7ded2}.head-actions p:empty{display:none}#wakeReply{max-height:12vh;overflow:auto;color:#eef8f3}.head-settings{position:absolute;bottom:2vh;right:3vw;text-align:right;z-index:4}.head-settings summary{cursor:pointer;color:#b8d3c6;font-size:13px;padding:12px}.head-buttons{display:flex;gap:8px;padding:12px;background:#102720;border:1px solid #527565;border-radius:14px}.head-buttons button{font:inherit;padding:10px;border:0;border-radius:10px;background:#eaf8f1;color:#17382d;min-height:44px}.head-settings[open]{max-height:85dvh;overflow:auto;background:#102720;border:1px solid #527565;border-radius:14px;padding:8px}.head-settings label{display:block;text-align:left;padding:8px;color:#eef8f3}.head-settings select{display:block;width:100%;max-width:280px;margin-top:5px;font:inherit;padding:8px}.head-settings #fredVoiceHint{max-width:280px;font-size:12px;text-align:left;padding:8px}.head-settings small{display:block;max-width:280px;padding:10px;background:#102720;color:#c7ded2}.face.emotion-happy{background:radial-gradient(ellipse at 50% 40%,#3e6652,#102720 72%)}.face.emotion-happy .eye{height:min(24vw,29vh,215px);border-radius:55% 55% 42% 42%;overflow:hidden}.face.emotion-happy .eye:after{content:"";position:absolute;left:-10%;bottom:-28%;width:120%;height:48%;border-radius:50%;background:#315443}.face.emotion-happy .mouth{width:min(27vw,250px);height:9vh;border:0;border-bottom:1.4vh solid #eaf8f1;border-radius:0 0 50% 50%;animation:none}.face.emotion-sad{background:radial-gradient(circle at 50% 42%,#344a59,#14212c 70%)}.face.emotion-sad .eye{height:min(22vw,27vh,190px);border-radius:48% 48% 55% 55%}.face.emotion-sad .mouth{width:min(17vw,170px);height:4vh;border:0;border-top:1.2vh solid #c8dfed;border-radius:100% 100% 0 0;animation:none}.face.emotion-sad .pupil{background:#203d4d}@media(max-height:420px){.face{padding-top:14vh}.head-actions p{font-size:12px}#wakeReply{max-height:9vh}.head-settings summary{font-size:11px}}@media(prefers-reduced-motion:reduce){.eyes,.eye,.pupil,.mouth{transition:none!important;animation:none!important}}
@@ -141,8 +150,14 @@ async function poll(){try{const r=await fetch('/api/robot-state',{cache:'no-stor
 poll();
 </script><script src="/static/site/head-emotions.js" defer></script><script type="module" src="/static/site/head-tracking.js"></script><script src="/static/site/wake-voice.js" defer></script></body></html>'''
 
+    if local_ai:
+        page = page.replace(b'<html lang="en">', b'<html lang="en" data-local-ai="true">')
+        page = page.replace(b'<button id="wakeToggle" type="button">Start Hey FRED</button>', b'<button id="wakeToggle" type="button" hidden>Start Hey FRED</button>')
+        page = page.replace(b'The microphone listens for Hey FRED. Browser speech recognition may send audio to its provider.', b'Tap to speak to use on-device voice.')
+    return page
+
 def _resident_js():
-    return """const q=x=>document.getElementById(x),chat=q('chat'),form=q('messageForm'),input=q('messageInput'),status=q('voiceStatus'),talk=q('talkButton');function add(role,text){chat.querySelector('.chat-empty')?.remove();let d=document.createElement('div');d.className='turn '+role;d.textContent=text;chat.append(d);chat.scrollTop=chat.scrollHeight}function hardware(state){fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state})}).catch(()=>{})}function speak(text){if('speechSynthesis'in window){let u=new SpeechSynthesisUtterance(text);window.fredApplyVoice?.(u);u.onend=()=>hardware('idle');u.onerror=()=>hardware('idle');window.speechSynthesis.speak(u)}else hardware('idle')}let sending=false;async function send(message){if(sending)return;sending=true;form.querySelector('button').disabled=true;add('user',message);status.textContent='Thinking…';try{let r=await fetch('/api/conversation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})}),d=await r.json();if(!r.ok)throw new Error(d.error||'The request failed.');add('assistant',d.reply);status.textContent='Ready';speak(d.reply)}catch(e){status.textContent=e.message;input.value=message;hardware('idle')}finally{sending=false;form.querySelector('button').disabled=false;input.focus()}}form.onsubmit=e=>{e.preventDefault();let t=input.value.trim();if(t&&!sending){input.value='';send(t)}};const server=talk.dataset.serverTranscription==='true',SR=window.SpeechRecognition||window.webkitSpeechRecognition;let recorder,chunks=[],stream;async function uploadRecording(blob){status.textContent='Thinking…';let bytes=new Uint8Array(await blob.arrayBuffer()),binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));try{let r=await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audio:btoa(binary),content_type:blob.type||'audio/webm'})}),d=await r.json();if(!r.ok)throw new Error(d.error||'The recording could not be processed.');add('user',d.transcript);add('assistant',d.reply);status.textContent='Ready';speak(d.reply)}catch(e){status.textContent=e.message;hardware('idle')}finally{talk.disabled=false}}if(server&&navigator.mediaDevices&&window.MediaRecorder){talk.disabled=false;talk.onclick=async()=>{if(recorder&&recorder.state==='recording'){recorder.stop();talk.textContent='Start speaking';return}try{stream=await navigator.mediaDevices.getUserMedia({audio:true});chunks=[];recorder=new MediaRecorder(stream);recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());talk.disabled=true;uploadRecording(new Blob(chunks,{type:recorder.mimeType||'audio/webm'}))};recorder.start();hardware('listening');talk.textContent='Stop speaking';status.textContent='Listening…'}catch(e){status.textContent='Microphone access failed. Please type below.'}}}else if(SR){talk.disabled=false;talk.onclick=()=>{let r=new SR();r.lang=navigator.language;r.onresult=e=>{hardware('idle');input.value=e.results[0][0].transcript;status.textContent='Check what I heard, then press Send.'};r.onerror=()=>{hardware('idle');status.textContent='I could not hear that. Please type below.'};r.start();hardware('listening');status.textContent='Listening…'}}else{talk.disabled=true;status.textContent='Voice is unavailable in this browser. Please type below.'}"""
+    return """const q=x=>document.getElementById(x),chat=q('chat'),form=q('messageForm'),input=q('messageInput'),status=q('voiceStatus'),talk=q('talkButton');function add(role,text){chat.querySelector('.chat-empty')?.remove();let d=document.createElement('div');d.className='turn '+role;d.textContent=text;chat.append(d);chat.scrollTop=chat.scrollHeight}function hardware(state){fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state})}).catch(()=>{})}function speak(text){if(document.documentElement.dataset.localAi==='true'){window.fredSpeakLocal(text).catch(e=>status.textContent='Reply shown above. '+e.message).finally(()=>hardware('idle'));return}if('speechSynthesis'in window){let u=new SpeechSynthesisUtterance(text);window.fredApplyVoice?.(u);u.onend=()=>hardware('idle');u.onerror=()=>hardware('idle');window.speechSynthesis.speak(u)}else hardware('idle')}let sending=false;async function send(message){if(sending)return;sending=true;form.querySelector('button').disabled=true;add('user',message);status.textContent='Thinking…';try{let r=await fetch('/api/conversation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})}),d=await r.json();if(!r.ok)throw new Error(d.error||'The request failed.');add('assistant',d.reply);status.textContent='Ready';speak(d.reply)}catch(e){status.textContent=e.message;input.value=message;hardware('idle')}finally{sending=false;form.querySelector('button').disabled=false;input.focus()}}form.onsubmit=e=>{e.preventDefault();let t=input.value.trim();if(t&&!sending){input.value='';send(t)}};const server=talk.dataset.serverTranscription==='true',SR=window.SpeechRecognition||window.webkitSpeechRecognition;let recorder,chunks=[],stream;async function uploadRecording(blob){status.textContent='Thinking…';let bytes=new Uint8Array(await blob.arrayBuffer()),binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));try{let r=await fetch('/api/voice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({audio:btoa(binary),content_type:blob.type||'audio/webm'})}),d=await r.json();if(!r.ok)throw new Error(d.error||'The recording could not be processed.');add('user',d.transcript);add('assistant',d.reply);status.textContent='Ready';speak(d.reply)}catch(e){status.textContent=e.message;hardware('idle')}finally{talk.disabled=false}}if(server&&navigator.mediaDevices&&window.MediaRecorder){talk.disabled=false;talk.onclick=async()=>{if(recorder&&recorder.state==='recording'){recorder.stop();talk.textContent='Start speaking';return}try{stream=await navigator.mediaDevices.getUserMedia({audio:true});chunks=[];recorder=new MediaRecorder(stream);recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());talk.disabled=true;uploadRecording(new Blob(chunks,{type:recorder.mimeType||'audio/webm'}))};recorder.start();hardware('listening');talk.textContent='Stop speaking';status.textContent='Listening…'}catch(e){status.textContent='Microphone access failed. Please type below.'}}}else if(document.documentElement.dataset.localAi!=='true'&&SR){talk.disabled=false;talk.onclick=()=>{let r=new SR();r.lang=navigator.language;r.onresult=e=>{hardware('idle');input.value=e.results[0][0].transcript;status.textContent='Check what I heard, then press Send.'};r.onerror=()=>{hardware('idle');status.textContent='I could not hear that. Please type below.'};r.start();hardware('listening');status.textContent='Listening…'}}else{talk.disabled=true;status.textContent='Voice is unavailable in this browser. Please type below.'}"""
 
 def _login(notice=""):
     return _layout("Caregiver sign in",f'<section class="card" style="max-width:480px;margin:auto"><h1>Caregiver sign in</h1>{f"<div class=notice>{html.escape(notice)}</div>" if notice else ""}<form method="post" action="/login"><label>Password<input type="password" name="password" required></label><button>Sign in</button></form></section>',True)
@@ -236,10 +251,12 @@ def make_handler(app, head_only=False):
         p=urlparse(self.path); notice=parse_qs(p.query).get("notice",[""])[0]
         if head_only and p.path not in {"/", "/head", "/head/", "/api/robot-state", "/static/site/wake-voice.js", "/static/site/head-tracking.js", "/static/site/head-emotions.js", "/static/site/hri-gaze.js"}:
             self.send_error(404);return
-        if head_only and p.path=="/":self.send(_head_page());return
+        if head_only and p.path=="/":self.send(_head_page(local_ai=bool(app.local_voice)));return
         if p.path=="/":self.send(landing_page());return
         if p.path in {"/fred", "/fred/"}:self.send(fred_page());return
-        if p.path in {"/head", "/head/"}:self.send(_head_page());return
+        if p.path in {"/head", "/head/"}:self.send(_head_page(local_ai=bool(app.local_voice)));return
+        if p.path in {"/test", "/test/", "/static/site/laptop-test.html"} and app.local_voice:
+            self.redirect("/app");return
         if p.path in {"/test", "/test/"}:self.send(public_asset('/static/site/laptop-test.html'));return
         if p.path=="/api/robot-state":self.json(app.robot_state());return
         if p.path.startswith("/static/site/"):
@@ -267,7 +284,7 @@ def make_handler(app, head_only=False):
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             self.send_error(403,"Cross-site request blocked");return
         p=urlparse(self.path).path; length=int(self.headers.get("Content-Length","0"))
-        if head_only and p not in {"/api/conversation", "/api/status", "/api/neck", "/api/voice"}:
+        if head_only and p not in {"/api/conversation", "/api/status", "/api/neck", "/api/voice", "/api/speech"}:
             self.send_error(404);return
         if p=="/api/delivery-status":
             supplied=parse_qs(urlparse(self.path).query).get("token",[""])[0]
@@ -295,12 +312,30 @@ def make_handler(app, head_only=False):
                 if not 0<length<=256:raise ValueError("Invalid neck command")
                 data=json.loads(self.rfile.read(length));app.move_neck(data["pan"],data["tilt"],data.get("speed",90));self.json(app.robot_state());return
             except (KeyError,TypeError,ValueError,json.JSONDecodeError) as e:self.json({"error":str(e)},400);return
+        if p == "/api/speech":
+            if not app.local_voice:
+                self.send_error(404);return
+            try:
+                if not 0 < length <= 16_384:
+                    raise ValueError("Speech request is too large or empty.")
+                data = json.loads(self.rfile.read(length))
+                text = data.get("text") if isinstance(data, dict) else None
+                if not isinstance(text, str) or not text.strip() or len(text) > 2_000:
+                    raise ValueError("Enter 1–2000 characters for speech.")
+                self.send(app.local_voice.synthesize(text.strip()), kind="audio/wav")
+            except ValueError as e:
+                self.json({"error": str(e)}, 400)
+            except (SpeechNotConfigured, RemoteServiceError) as e:
+                self.json({"error": str(e)}, 503)
+            return
         if p=="/api/voice":
             try:
-                if length>12_000_000:raise ValueError("Recording is too large")
+                if not 0<length<=12_000_000:raise ValueError("Recording is too large")
                 data=json.loads(self.rfile.read(length)); audio=base64.b64decode(data["audio"],validate=True); transcript,reply,risk=app.voice_turn(audio,str(data.get("content_type","audio/webm"))); app.store.record_health("check_in","voice");self.json({"transcript":transcript,"reply":reply,"risk":risk});return
             except SpeechNotConfigured as e:self.json({"error":str(e)},503);return
-            except Exception as e:self.json({"error":str(e)},400);return
+            except RemoteServiceError as e:self.json({"error":str(e)},502);return
+            except ValueError as e:self.json({"error":str(e)},400);return
+            except (KeyError, TypeError):self.json({"error":"The recording could not be processed."},400);return
         if p=="/conversation/clear":
             app.store.clear_conversation();app.set_status("idle");self.redirect("/app","Conversation cleared.");return
         if p.startswith("/reminder/"):
@@ -342,7 +377,7 @@ def make_handler(app, head_only=False):
             if p.startswith("/memory/") and p.endswith("/delete"):
                 memory_id=p.split("/")[2]; app.store.delete_memory(memory_id); self.redirect("/caregiver","Approved memory removed.");return
             if p=="/upload":
-                if length>12_000_000:raise ValueError("File is larger than 12 MB.")
+                if not 0<length<=12_000_000:raise ValueError("File is larger than 12 MB.")
                 f=_multipart(self,length); filename,kind,data=f["file"]; allowed={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","audio/webm":"webm","audio/mpeg":"mp3","audio/wav":"wav"}
                 if kind not in allowed or not data:raise ValueError("Choose a supported photo or audio file.")
                 purpose=f.get("purpose","media")

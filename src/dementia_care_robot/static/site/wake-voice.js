@@ -1,3 +1,39 @@
+const fredLocalVoice = typeof document !== 'undefined' && document.documentElement?.dataset.localAi === 'true';
+if (fredLocalVoice) {
+  let playback;
+  window.fredStopLocalSpeech = () => playback?.abort();
+  window.fredSpeakLocal = async text => {
+    window.fredStopLocalSpeech();
+    const request = new AbortController();
+    playback = request;
+    const {signal} = request;
+    let url;
+    try {
+      const response = await fetch('/api/speech', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text}), signal,
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw Error(error.error || 'Local speech playback is unavailable.');
+      }
+      const audio = new Audio();
+      url = URL.createObjectURL(await response.blob());
+      signal.throwIfAborted();
+      audio.src = url;
+      await new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => { audio.pause(); reject(signal.reason); }, {once: true});
+        audio.onended = resolve;
+        audio.onerror = () => reject(Error('Local speech playback failed.'));
+        audio.play().catch(reject);
+      });
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      if (playback === request) playback = undefined;
+    }
+  };
+  addEventListener('pagehide', window.fredStopLocalSpeech);
+}
 // Speech APIs do not expose gender; match known voice names and allow an explicit choice.
 function fredChooseVoice(voices, gender, language, voiceURI) {
   const exact = voices.find(voice => voice.voiceURI === voiceURI);
@@ -44,6 +80,7 @@ if (typeof document !== 'undefined' && document.getElementById('wakeToggle') && 
     if (recognition) { const old = recognition; recognition = null; old.onend = null; old.abort(); }
   }
   function speak(text) {
+    if (fredLocalVoice) return window.fredSpeakLocal(text);
     if (!window.speechSynthesis) return Promise.reject(Error('Speech playback is unavailable in this browser'));
     return new Promise((resolve, reject) => {
       const utterance = window.fredApplyVoice(new SpeechSynthesisUtterance(text));
@@ -133,12 +170,13 @@ if (typeof document !== 'undefined' && document.getElementById('wakeToggle') && 
     if (document.hidden) { stopListening(); armed = false; words = ''; }
     else if (enabled) listen();
   });
-  toggle.onclick();
+  if (fredLocalVoice) status.textContent = 'Open Voice settings and tap to speak.';
+  else toggle.onclick();
   addEventListener('pagehide', () => { enabled = false; stopListening(); if (recorder?.state === 'recording') { recorder.onstop = null; recorder.stop(); } stream?.getTracks().forEach(track => track.stop()); });
 })();
 if (typeof document !== 'undefined') (() => {
   const manual = document.getElementById('talkButton');
-  if (!manual) return;
+  if (!manual || fredLocalVoice) return;
   const panel = document.createElement('section');
   panel.innerHTML = '<button type="button" id="wakeToggle">Start Hey FRED</button><p id="wakeStatus" role="status">Starting Hey FRED…</p><p class="muted">Your microphone listens for “Hey FRED”. Browser speech recognition may send audio to its provider, including speech before the wake phrase. Turn it off any time. Only your request after the name is sent to FRED’s conversation service.</p>';
   panel.innerHTML += '<details><summary>Voice settings</summary><div id=fredVoiceSettings></div></details>';
@@ -245,7 +283,7 @@ if (typeof document !== 'undefined') (() => {
 
 if (typeof document !== 'undefined') (() => {
   const container = document.getElementById('fredVoiceSettings');
-  if (!container) return;
+  if (!container || fredLocalVoice) return;
   container.innerHTML = '<label>FRED’s voice <select id="fredVoiceGender"><option value="male">Male</option><option value="female">Female</option></select></label><label>Installed voice <select id="fredVoiceURI"><option value="">Automatic</option></select></label><label>Speaking pace <select id="fredVoiceRate"><option value="0.85">Gentle</option><option value="0.95">Relaxed</option><option value="1">Normal</option><option value="1.1">Brisk</option></select></label><button type="button" id="fredVoicePreview">Preview voice</button><p id="fredVoiceHint" role="status"></p>';
   const gender = document.getElementById('fredVoiceGender');
   const voice = document.getElementById('fredVoiceURI');

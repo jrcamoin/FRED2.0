@@ -5,7 +5,8 @@ import os
 import re
 from datetime import UTC, datetime
 from typing import Sequence
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 
 from .api_errors import explain_api_error
 from .config import local_ai_mode, offline_mode
@@ -86,13 +87,27 @@ class OfflineCompanion:
         return "Thank you for telling me. Would you like to tell me a little more?"
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class OpenAICompatibleModel:
     """Optional remote model adapter; no audio or conversation is sent unless configured."""
 
     SYSTEM_PROMPT = """You are the conversation feature of a clearly identified robot companion for a person living with dementia. Be calm, warm, concise, and use one idea or question at a time. Give useful, concrete, low-risk next steps for everyday questions. For a misplaced item, suggest checking the last-used place and a short list of common locations, one place at a time. Never pretend to know a personal fact or an item's location; clearly describe unverified ideas as suggestions. Never claim to be human. Never diagnose, provide medication instructions, contradict the person's lived experience aggressively, or promise that help is coming. Do not request secrets or unnecessary personal data. Encourage contact with a trusted person for health, safety, financial, or legal decisions. Reply in no more than 60 words."""
 
-    def __init__(self, api_key: str, model: str = "gpt-4.1-mini", endpoint: str = "https://api.openai.com/v1/chat/completions") -> None:
+    def __init__(self, api_key: str, model: str = "gpt-4.1-mini", endpoint: str = "https://api.openai.com/v1/chat/completions", *, on_device: bool = False) -> None:
         self.api_key, self.model, self.endpoint = api_key, model, endpoint
+        self._opener = None
+        if on_device:
+            url = urlsplit(endpoint)
+            if (url.scheme != "http" or url.hostname not in {"127.0.0.1", "::1", "localhost"}
+                    or url.username is not None or url.password is not None):
+                raise ValueError("ROBOT_LOCAL_ENDPOINT must be a loopback HTTP URL.")
+            if model.lower().endswith(("-cloud", ":cloud")):
+                raise ValueError("ROBOT_LOCAL_MODEL must name an installed local Ollama model.")
+            self._opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     @classmethod
     def from_environment(cls) -> "OpenAICompatibleModel | None":
@@ -103,6 +118,7 @@ class OpenAICompatibleModel:
                 "ollama",
                 os.environ.get("ROBOT_LOCAL_MODEL", "llama3.2:3b"),
                 os.environ.get("ROBOT_LOCAL_ENDPOINT", "http://127.0.0.1:11434/v1/chat/completions"),
+                on_device=True,
             )
         key = os.environ.get("ROBOT_LLM_API_KEY")
         if not key:
@@ -124,9 +140,10 @@ class OpenAICompatibleModel:
         clock_context = f"\nDevice local date and time: {local_now.strftime('%A, %B')} {local_now.day}, {local_now.year}, {local_now.strftime('%I:%M %p').lstrip('0')} ({local_now.tzname()}). Use this for current date and time; do not guess."
         payload = json.dumps({"model": self.model, "temperature": 0.4, "messages": [{"role": "system", "content": self.SYSTEM_PROMPT + clock_context + profile_text}] + [{"role": turn.role, "content": turn.content} for turn in history]}).encode()
         request = Request(self.endpoint, data=payload, headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"})
-        local = self.endpoint.startswith(("http://127.0.0.1", "http://localhost"))
+        local = self._opener is not None
+        call = self._opener.open if local else urlopen
         try:
-            with urlopen(request, timeout=120 if local else 20) as response:
+            with call(request, timeout=120 if local else 20) as response:
                 result = json.load(response)
             return str(result["choices"][0]["message"]["content"]).strip()
         except Exception as error:
