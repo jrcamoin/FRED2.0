@@ -18,7 +18,9 @@ class DisplayGatewayNode(Node):
         super().__init__('display_gateway_node')
         self.host = parameter(self, 'host', '127.0.0.1')
         self.port = int(parameter(self, 'port', 8765))
-        self.origins = parameter(self, 'allowed_origins', ['http://127.0.0.1:8080', 'http://localhost:8080'])
+        self.origins = parameter(self, 'allowed_origins', [
+            f'http://{host}:{port}' for port in (8080, 8081) for host in ('127.0.0.1', 'localhost')
+        ])
         self.rate = float(parameter(self, 'broadcast_hz', 60.0))
         self.timeout = float(parameter(self, 'stale_timeout_s', 0.5))
         self.max_clients = int(parameter(self, 'max_clients', 4))

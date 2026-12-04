@@ -16,6 +16,7 @@ from .config import local_ai_mode, offline_mode
 from .conversation import ConversationService, OfflineCompanion, OpenAICompatibleModel
 from .coordinator import CareCoordinator
 from .hardware import PicoBridge
+from .local_neck import LocalNeckReceiver
 from .local_voice import LocalVoice
 from .models import Assessment, CareProfile, CaregiverContact, FamiliarMedia, Reminder, ReminderStatus, ResponseFeedback, RiskLevel
 from .notifications import DeliveryNotifier
@@ -40,7 +41,7 @@ def _layout(title, body, caregiver=False, activities=False, local_ai=False):
     return f'''<!doctype html><html lang="en" data-local-ai="{str(local_ai).lower()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#263f36"><title>{html.escape(title)} · Human Frame Robotics</title><style>{CSS}</style><link rel="stylesheet" href="/static/site/app.css"></head><body class="{'caregiver' if caregiver else 'resident'}"><a class="skip-link" href="#main">Skip to content</a><header><a class="app-brand" href="/app"><span class="fred-icon" aria-hidden="true">••</span><span>FRED<small>by Human Frame Robotics</small></span></a><nav class="actions" aria-label="App navigation">{links}</nav></header><main id="main"><div class="workspace-label"><span>{mode}</span><span>Local prototype</span></div>{body}</main><footer class="app-footer"><span>Human Frame Robotics · Thoughtfully connected.</span><a href="/fred">About FRED</a></footer></body></html>'''.encode()
 
 class RobotApplication:
-    def __init__(self,data_dir:Path,pico_device=None):
+    def __init__(self,data_dir:Path,pico_device=None,local_neck=False):
         data_dir.mkdir(parents=True,exist_ok=True); self.data_dir=data_dir; self.media_dir=data_dir/"media"; self.media_dir.mkdir(exist_ok=True)
         self.secrets=DeviceSecrets(data_dir); self.store=SQLiteStore(data_dir/"robot.db",self.secrets)
         self.notifier=DeliveryNotifier(self.store); self.scheduler=ReminderScheduler(self.store,CareCoordinator(ConsoleSpeaker(),self.notifier))
@@ -53,6 +54,7 @@ class RobotApplication:
         self.server_transcription = self.transcriber is not None
         self.started_at=datetime.now(UTC); self.pico=PicoBridge(pico_device,self._hardware_event) if pico_device else None
         self._state_lock=threading.Lock(); self._state={"state":"idle","emotion":"calm","sequence":0,"speech":"","pan":0.0,"tilt":0.0}
+        self.local_neck = LocalNeckReceiver(data_dir, self.pico) if local_neck else None
         if self.pico:self.pico.start()
         self.store.record_health("boot","ok")
     def _hardware_event(self,switch,action):
@@ -137,7 +139,7 @@ def _activities_page(app):
     <p><a href="/app">← Back to FRED</a></p><script src="/static/site/wake-voice.js" defer></script><script src="/static/site/activities.js" defer></script>'''
     return _layout("Activities", body, activities=True, local_ai=bool(app.local_voice))
 
-def _head_page(local_ai=False):
+def _head_page(ros_tracking=False, local_ai=False):
     """Fullscreen expressive face for the head LCD; camera processing stays local."""
     page = b'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FRED head</title><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#102720;color:#eef8f3;font-family:system-ui,sans-serif}.face{width:100vw;height:100vh;display:grid;place-items:center;position:relative;background:radial-gradient(circle at 50% 42%,#31584b,#102720 68%)}.eyes{display:flex;gap:13vw;transform:translate(var(--gx,0),var(--gy,0));transition:transform .18s ease}.eye{width:min(25vw,220px);height:min(31vw,270px);border-radius:48%;background:#eaf8f1;position:relative;box-shadow:0 0 45px #91d5b655}.pupil{position:absolute;width:35%;height:42%;border-radius:50%;background:#17382d;left:32%;top:29%}.mouth{position:absolute;top:72%;width:18vw;height:3.5vh;border-radius:0 0 90px 90px;border-bottom:1.7vh solid #d8eee4;transition:.2s}.label{position:absolute;bottom:2vh;opacity:.55;font-size:clamp(12px,2vw,20px)}.face.listening .eye{transform:scaleY(1.08)}.face.thinking .eyes{transform:translate(var(--gx,0),var(--gy,0)) rotate(-4deg)}.face.speaking .mouth{animation:talk .32s infinite alternate;height:8vh}.face.alert{background:radial-gradient(circle at 50% 42%,#70473e,#241915 70%)}.face.alert .pupil{transform:scale(.78)}.face.idle .eye{animation:blink 6s infinite}.face.off .eye{transform:scaleY(.08)}@keyframes blink{0%,45%,49%,100%{transform:scaleY(1)}47%{transform:scaleY(.06)}}@keyframes talk{to{height:3vh;transform:scaleX(.7)}}.tracking-controls{position:absolute;top:2vh;right:2vw;z-index:3;text-align:right}.tracking-controls button{font:inherit;padding:.4em .7em;border:0;border-radius:10px;background:#eaf8f1;color:#17382d}.tracking-controls p{font-size:14px;background:#102720cc;padding:.3em;max-width:320px}.tracking-preview{position:absolute;top:10vh;right:2vw;width:min(32vw,320px);aspect-ratio:4/3;z-index:3;border:2px solid #eaf8f1;border-radius:12px;overflow:hidden;background:#102720}.tracking-preview[hidden]{display:none}.tracking-preview video,.tracking-preview canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -154,6 +156,10 @@ poll();
         page = page.replace(b'<html lang="en">', b'<html lang="en" data-local-ai="true">')
         page = page.replace(b'<button id="wakeToggle" type="button">Start Hey FRED</button>', b'<button id="wakeToggle" type="button" hidden>Start Hey FRED</button>')
         page = page.replace(b'The microphone listens for Hey FRED. Browser speech recognition may send audio to its provider.', b'Tap to speak to use on-device voice.')
+    if ros_tracking:
+        page = page.replace(b'<div class="tracking-controls">', b'<div class="tracking-controls" hidden>')
+        page = page.replace(b'<script type="module" src="/static/site/head-tracking.js">',
+                            b'<script defer src="/static/site/hri-gaze.js">')
     return page
 
 def _resident_js():
@@ -251,10 +257,10 @@ def make_handler(app, head_only=False):
         p=urlparse(self.path); notice=parse_qs(p.query).get("notice",[""])[0]
         if head_only and p.path not in {"/", "/head", "/head/", "/api/robot-state", "/static/site/wake-voice.js", "/static/site/head-tracking.js", "/static/site/head-emotions.js", "/static/site/hri-gaze.js"}:
             self.send_error(404);return
-        if head_only and p.path=="/":self.send(_head_page(local_ai=bool(app.local_voice)));return
+        if head_only and p.path=="/":self.send(_head_page(bool(app.local_neck) or parse_qs(p.query).get("tracking")==["ros"], bool(app.local_voice)));return
         if p.path=="/":self.send(landing_page());return
         if p.path in {"/fred", "/fred/"}:self.send(fred_page());return
-        if p.path in {"/head", "/head/"}:self.send(_head_page(local_ai=bool(app.local_voice)));return
+        if p.path in {"/head", "/head/"}:self.send(_head_page(bool(app.local_neck) or parse_qs(p.query).get("tracking")==["ros"], bool(app.local_voice)));return
         if p.path in {"/test", "/test/", "/static/site/laptop-test.html"} and app.local_voice:
             self.redirect("/app");return
         if p.path in {"/test", "/test/"}:self.send(public_asset('/static/site/laptop-test.html'));return
@@ -308,6 +314,8 @@ def make_handler(app, head_only=False):
                 app.set_status(state);self.json({"status":state});return
             except (AttributeError,ValueError,json.JSONDecodeError) as e:self.json({"error":str(e)},400);return
         if p=="/api/neck":
+            if app.local_neck:
+                self.json({"error":"Neck control runs on the device."},409);return
             try:
                 if not 0<length<=256:raise ValueError("Invalid neck command")
                 data=json.loads(self.rfile.read(length));app.move_neck(data["pan"],data["tilt"],data.get("speed",90));self.json(app.robot_state());return
@@ -391,10 +399,11 @@ def make_handler(app, head_only=False):
     def log_message(self,fmt,*args):print("WEB:",fmt%args)
  return Handler
 
-def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile=None,keyfile=None,pico_device=None,head_port=8081):
+def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile=None,keyfile=None,pico_device=None,head_port=8081,local_neck=False):
     """Start FRED's HTTP server and the background reminder-delivery loop."""
     if head_port is not None and head_port == port:raise ValueError("Head port must differ from the main port")
-    app=RobotApplication(Path(data_dir),pico_device);server=ThreadingHTTPServer((host,port),make_handler(app))
+    if local_neck and not pico_device:raise ValueError("Local neck tracking requires a Pico device")
+    app=RobotApplication(Path(data_dir),pico_device,local_neck);server=ThreadingHTTPServer((host,port),make_handler(app))
     try:head_server=ThreadingHTTPServer((host,head_port),make_handler(app,head_only=True)) if head_port is not None else None
     except Exception:server.server_close();raise
     if certfile and keyfile:
@@ -413,4 +422,6 @@ def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile
     finally:
         stop.set()
         if head_server:head_server.shutdown();head_server.server_close()
-        server.server_close();app.pico and app.pico.close()
+        server.server_close()
+        if app.local_neck:app.local_neck.close()
+        if app.pico:app.pico.close()

@@ -159,12 +159,18 @@ class PicoBridge:
             raise ValueError(f"Unknown LED state: {state}")
         self._write(f"LED {state}\n".encode())
 
-    def move_neck(self, pan: float, tilt: float, speed: int = 90) -> None:
+    def move_neck(self, pan: float, tilt: float, speed: int = 90, *, tracking: bool = False) -> None:
         """Request a bounded neck pose; trajectory generation stays on the MCU."""
         pan = max(-60.0, min(60.0, float(pan)))
         tilt = max(-25.0, min(25.0, float(tilt)))
-        speed = max(10, min(180, int(speed)))
-        self._write(f"NECK {pan:.1f} {tilt:.1f} {speed}\n".encode())
+        speed = max(1 if tracking else 10, min(45 if tracking else 180, int(speed)))
+        if tracking:
+            self._write(f"TRACK {pan:.2f} {tilt:.2f} {speed}\n".encode())
+        else:
+            self._write(f"NECK {pan:.1f} {tilt:.1f} {speed}\n".encode())
+
+    def hold_neck(self) -> None:
+        self._write(b"HOLD\n")
 
     def _write(self, data: bytes) -> None:
         try:

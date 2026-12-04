@@ -38,6 +38,7 @@ def main() -> None:
     web.add_argument("--certfile", help="TLS certificate required for microphone access from another device")
     web.add_argument("--keyfile", help="TLS private key")
     web.add_argument("--pico", help="Pico USB serial device, or auto to discover it")
+    web.add_argument("--local-neck", action="store_true", help="accept on-device ROS neck targets and disable browser neck control")
     mode = web.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="disable model API calls and use the built-in testing companion")
     mode.add_argument("--local-ai", action="store_true", help="use on-device Ollama chat, Whisper transcription, and Piper voice")
@@ -67,7 +68,9 @@ def main() -> None:
         from .web import serve
         if bool(args.certfile) != bool(args.keyfile):
             parser.error("--certfile and --keyfile must be supplied together")
-        serve(args.data_dir, args.host, args.port, args.open_browser, args.certfile, args.keyfile, args.pico, args.head_port)
+        if args.local_neck and not args.pico:
+            parser.error("--local-neck requires --pico")
+        serve(args.data_dir, args.host, args.port, args.open_browser, args.certfile, args.keyfile, args.pico, args.head_port, args.local_neck)
 
 
 if __name__ == "__main__":

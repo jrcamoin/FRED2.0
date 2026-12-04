@@ -1,6 +1,6 @@
 # FRED HRI tracking
 
-Three separate `ament_python` ROS 2 processes target Jazzy (Ubuntu 24.04,
+Separate `ament_python` ROS 2 processes target Jazzy (Ubuntu 24.04,
 Python 3.12) or Humble (Ubuntu 22.04, Python 3.10). They are independent of
 the main web application's Python environment. Use 64-bit userspace on Pi 5.
 The code has not yet been run on ROS or benchmarked on the physical Pi.
@@ -12,11 +12,10 @@ The code has not yet been run on ROS or benchmarked on the physical Pi.
 | `/hardware/neck_targets` | `sensor_msgs/JointState` | `neck_pan`, `neck_tilt`; absolute radians and rad/s; command timestamp |
 | `/head_app/digital_gaze` | `geometry_msgs/PointStamped` | x=u, y=v, right/down −1…1; z=1 tracking, z=0 lost; command timestamp |
 
-All topics use volatile, best-effort, keep-last depth 1. Configure the separate
-serial subscriber with matching QoS. The neck output is a command, not measured
-feedback. The serial node must convert radians to calibrated servo units, enforce
-its own limits and stop on missing commands. This package does not open the serial
-port; do not run another neck controller concurrently.
+All topics use volatile, best-effort, keep-last depth 1. The optional neck output
+node converts ROS targets to degrees and forwards them over a private Unix socket.
+The FRED app owns USB serial for the neck, status light, and switches. Joint
+positions are commanded estimates.
 
 ## Install and launch
 
@@ -54,16 +53,35 @@ use `image_topic:=/your/image_topic` to remap. No images or identity embeddings
 are stored or sent to the browser. Face Landmarker detects visible faces; this
 is not full-body tracking through occlusions or person re-identification.
 
-Run the existing web server and open
-`http://127.0.0.1:8080/head?tracking=ros` on the head. This disables browser
-camera acquisition and browser neck commands; emotion polling continues.
-The body continues using `/app`. WebSocket JSON is versioned:
+For local neck control, use the same device account for the app and ROS. Flash
+the matching `firmware/pico/main.py` and use absolute paths for the data directory
+and Face Landmarker model. Set `ROS_LOCALHOST_ONLY=1` in the ROS launch shell
+and the camera publisher shell to keep ROS traffic on the device:
+
+```bash
+dementia-care-robot web --data-dir /absolute/path/to/data --pico auto --local-neck
+ROS_LOCALHOST_ONLY=1 ros2 launch fred_hri tracking.launch.py model_path:=/absolute/path/face_landmarker.task \
+  local_neck:=true neck_socket:=/absolute/path/to/data/neck/commands.sock
+```
+
+Camera inference and motion run without a browser or internet connection once
+dependencies and the model are installed. The head display at
+`http://127.0.0.1:8081/` uses ROS gaze automatically in local mode. The app
+rejects browser neck commands in this mode. For display-only testing, leave
+`local_neck` off and open `http://127.0.0.1:8080/head?tracking=ros`.
+
+The Pico holds its current commanded pose when instructed to hold or after
+250 ms without a tracking command. Servo output ships disabled. The servo
+model and mechanical assembly determine the pulse calibration and travel limits
+that must be populated before physical motion can be validated.
+
+WebSocket JSON is versioned:
 
 ```json
 {"type":"gaze","version":1,"sequence":42,"u":0.2,"v":-0.1,"tracking":true,"stamp":{"sec":123,"nanosec":0}}
 ```
 
-The gateway binds loopback:8765 and accepts only the two localhost web origins
+The gateway binds loopback:8765 and accepts the localhost web origins on ports 8080 and 8081
 by default. Remote displays require an explicitly configured origin and bind
 address; HTTPS displays need a TLS WebSocket reverse proxy and a corresponding
 client URL change. It is not an authenticated public service.

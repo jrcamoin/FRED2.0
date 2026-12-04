@@ -10,6 +10,6 @@ setup(
     install_requires=['setuptools'],
     entry_points={'console_scripts': [
         f'{name} = fred_hri.{name}:main' for name in
-        ('perception_node', 'hri_coordinator_node', 'display_gateway_node')
+        ('perception_node', 'hri_coordinator_node', 'display_gateway_node', 'neck_output_node')
     ]},
 )
