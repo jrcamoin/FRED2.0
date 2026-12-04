@@ -1,0 +1,2 @@
+# Core deployer installs its current SDK separately; never vendor it here.
+cryptography>=38
