@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "dementia-care-robot",
+  "name": "FRED Dementia Care (Simulator)",
+  "version": "0.1.0",
+  "entrypoint": "app.py",
+  "port": 8123,
+  "permissions": [],
+  "display": {"path": "/app"},
+  "healthcheck": {"mode": "http", "path": "/api/robot-state"}
+}
