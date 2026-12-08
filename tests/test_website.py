@@ -59,6 +59,9 @@ class WebsiteTests(unittest.TestCase):
                     ('/fred/', b'href="/caregiver"'),
                     ('/static/site/styles.css', b'text/css'),
                     ('/static/site/app.css', b'text/css'),
+                ('/static/site/humanframe.css', b'--hf-accent'),
+                ('/static/site/app-base.css', b'box-sizing'),
+                ('/static/site/head.css', b'.head-companion'),
                     ('/static/site/fred.css', b'text/css'),
                     ('/static/site/conversion.css', b'text/css'),
                     ('/static/site/script.js', b'const header'),
@@ -67,7 +70,7 @@ class WebsiteTests(unittest.TestCase):
                     ('/static/site/laptop-test.js', b'detectForVideo'),
                     ('/static/site/wake-voice.js', b'fredWakeCommand'),
                     ('/static/site/hri-gaze.js', b'WebSocket'),
-                    ('/activities', b'Play, discover, and remember'),
+                    ('/activities', b"<h1>Activities</h1>"),
                     ('/activities/', b'Finish a phrase'),
                     ('/static/site/activities.js', b'pairRound'),
                 ]:

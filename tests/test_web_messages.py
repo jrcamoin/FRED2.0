@@ -112,7 +112,7 @@ class MessageTests(unittest.TestCase):
             app = RobotApplication(Path(directory)); handler = make_handler(app)
             head = Socket(b'GET /head HTTP/1.1\r\nHost: localhost\r\n\r\n')
             handler(head, ('127.0.0.1', 1234), None)
-            self.assertIn(b'FRED head', head.output)
+            self.assertIn(b'FRED 2.0', head.output)
             self.assertIn(b'head-tracking.js', head.output)
             self.assertIn(b'Show tracking', head.output)
             state = Socket(b'GET /api/robot-state HTTP/1.1\r\nHost: localhost\r\n\r\n')

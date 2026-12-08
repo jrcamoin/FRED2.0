@@ -45,3 +45,28 @@
 .tracking-controls p { background: transparent; color: #cce1d6; }
 .tracking-controls button, .head-settings summary { min-height: 44px; padding: 10px 12px; }
 :is(button, summary):focus-visible { outline: 2px solid #d8f6c4; outline-offset: 3px; }
+
+/* Keep the resident display focused on FRED, speech, and the reply. */
+html, body { font-family: var(--hf-font); background: #192521; }
+.face, .face:is(.emotion-happy, .emotion-sad, .alert) {
+  background: var(--face-edge, #192521);
+  box-shadow: none;
+}
+.eye { box-shadow: inset 0 0 0 1px #fffd; }
+.face.emotion-happy .eye::after { background: var(--face-edge); }
+.label { font-weight: 650; text-transform: none; letter-spacing: .02em; }
+.head-actions { padding-inline: min(18vw, 130px); }
+.head-buttons { justify-content: center; flex-wrap: wrap; border: 0; background: transparent; padding: 0; }
+.head-buttons button { min-height: var(--hf-touch); padding: 10px 20px; border-radius: var(--hf-radius); color: var(--hf-ink); background: #edf4eb; font-weight: 680; }
+.head-settings { bottom: 2vh; }
+@media (max-width: 600px) {
+  .head-actions { padding-inline: 0; }
+  .head-settings { bottom: auto; top: 12px; }
+}
+.head-companion {
+  display: inline-flex; align-items: center;
+  min-height: var(--hf-touch); padding: 10px 16px;
+  border: 1px solid #9ab4a6; border-radius: var(--hf-radius);
+  color: #eef8f3; text-decoration: none; font-weight: 650;
+}
+.head-companion:focus-visible { outline-color: #eef8f3; }

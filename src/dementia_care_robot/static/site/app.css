@@ -66,3 +66,52 @@ h1 { font-weight: 690; }
   header nav a { min-height: 44px; }
   .workspace-label { font-size: 10px; }
 }
+
+/* FRED body screens use the same HumanFrame system tokens as Robot Home. */
+:root {
+  --ink: var(--hf-ink);
+  --muted: var(--hf-muted);
+  --paper: var(--hf-canvas);
+  --line: var(--hf-line);
+  --surface: var(--hf-surface);
+  --rust: var(--hf-accent);
+}
+body { background: var(--paper); font-family: var(--hf-font); }
+header {
+  position: sticky; top: 0; background: var(--surface); padding-block: 6px;
+  min-height: 60px; border-bottom: 1px solid var(--line); box-shadow: none;
+}
+header nav a { font-size: 16px; min-height: var(--hf-touch); }
+header nav a:hover, header nav [aria-current] { background: var(--hf-selected); color: var(--hf-accent); }
+.app-brand { font-size: 20px; white-space: nowrap; }
+main { padding-top: clamp(18px, 4vw, 32px); padding-bottom: 90px; }
+.card, .dashboard-heading, .chat, .empty-state, .activity-choices button {
+  border-radius: var(--hf-radius);
+  background: var(--surface);
+  box-shadow: var(--hf-elevation);
+}
+.dashboard-heading h1 { margin-bottom: 0; }
+h1 { letter-spacing: -.035em; }
+.companion-heading .fred-icon { display: none; }
+button, .button { min-height: var(--hf-touch); background: var(--hf-accent); border-radius: var(--hf-radius); }
+button:hover, .button:hover { background: #184435; }
+:focus-visible { outline-color: var(--hf-accent); }
+.talk { background: var(--hf-accent); border-radius: var(--hf-radius); }
+.dashboard-nav a, .activity-choices button, .activity-tabs button, #activities-back {
+  border: 1px solid var(--line); border-radius: var(--hf-radius);
+}
+.dashboard-nav a { background: var(--surface); }
+.dashboard-nav a:hover, .activity-choices button:hover { background: var(--hf-selected); }
+.activity-choices button:hover, .music-track:hover, .lesson-choices button:hover { transform: none; }
+.activities-heading { margin: 0 0 16px; }
+.activities-heading h1 { font-size: clamp(30px, 4.2vw, 40px); }
+@media (max-width: 800px) {
+  header { gap: 4px; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  header nav.actions { width: auto; overflow: visible; flex-wrap: wrap; padding: 0; }
+  header nav a { font-size: 15px; }
+}
+#messageForm { margin: 12px 0; }
+@media (max-height: 550px) {
+  .companion-heading { margin-bottom: 12px; }
+  .chat { height: 200px; min-height: 0; }
+}

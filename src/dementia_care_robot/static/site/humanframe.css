@@ -1,0 +1,23 @@
+:root {
+  color-scheme: light;
+  --hf-canvas: #f0f1ef;
+  --hf-surface: #fff;
+  --hf-ink: #202724;
+  --hf-muted: #505b56;
+  --hf-line: #ccd2ce;
+  --hf-accent: #215b48;
+  --hf-selected: #e4eee8;
+  --hf-space: 8px;
+  --hf-radius: 8px;
+  --hf-elevation: 0 1px 2px #20272412;
+  --hf-touch: 48px;
+  --hf-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 100%/1.5 var(--hf-font);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; color: var(--hf-ink); background: var(--hf-canvas); }
+button, input, select, textarea { font: inherit; }
+button, a { touch-action: manipulation; }
+a { color: var(--hf-accent); }
+:focus-visible { outline: 3px solid var(--hf-accent); outline-offset: 3px; }
+[hidden] { display: none !important; }

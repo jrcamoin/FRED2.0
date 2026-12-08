@@ -42,7 +42,7 @@ def public_asset(path: str):
     assets = {
         "/static/site/" + name: SITE_DIR / name
         for name in ("styles.css", "conversion.css", "script.js", "fred.css",
-                     "app.css", "assets/hero-robot.png", "hri-gaze.js",
+                     "humanframe.css", "app-base.css", "app.css", "head.css", "assets/hero-robot.png", "hri-gaze.js",
                      "laptop-test.html", "laptop-test.js", "wake-voice.js", "robot-voice.js", "humanframe-voice.js", "head-tracking.js", "head-emotions.js", "activities.js")
     }
     asset = assets.get(path)
