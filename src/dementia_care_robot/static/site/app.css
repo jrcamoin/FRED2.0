@@ -38,3 +38,31 @@ input,select,textarea{min-height:48px}
 @media(max-width:800px){header{gap:10px}header nav.actions{width:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:3px}header nav a{white-space:nowrap}main{padding-bottom:36px}.card{padding:clamp(18px,4vw,28px)}.app-footer{margin:0 18px;padding:22px 0}.gallery img{height:clamp(120px,30vw,200px)}}
 @media(max-width:500px){.workspace-label{gap:10px}.workspace-label span:last-child{white-space:nowrap}.companion-heading h1{font-size:clamp(27px,7vw,34px)}.chat{height:38vh;min-height:240px}.turn{max-width:100%;font-size:16px}.caregiver .card>.actions{grid-template-columns:repeat(3,minmax(0,1fr))}.metric{font-size:clamp(26px,8vw,38px)}.activity-choices{gap:10px}.activity-choices button{padding:14px 18px}.color-flower{grid-template-columns:repeat(3,min(22vw,72px));grid-template-rows:repeat(3,min(22vw,72px))}}
 @media(prefers-reduced-motion:reduce){button:active,.button:active,.activity-choices button:hover,.music-track:hover,.lesson-choices button:hover{transform:none}}
+
+/* A shared surface and type hierarchy for the three app views. */
+body {
+  background: radial-gradient(ellipse at 85% -8%, #dceade, transparent 38rem), #f5f6f0;
+}
+header { background: #fafbf5; }
+.app-brand { letter-spacing: -.035em; }
+.fred-icon { background: linear-gradient(145deg, #365c4b, #17332a); color: #e1f8d3; }
+.workspace-label { font-size: 12px; font-weight: 650; }
+.card { border-radius: 22px; background: #fffefa; box-shadow: 0 12px 30px #18372a0a; }
+h1 { font-weight: 690; }
+.muted { color: #4e6356; }
+.companion-heading { align-items: center; }
+.chat { background: #edf3eb; }
+.talk { background: #214c3c; }
+.activity-choices button { border-color: #c7d7c8; background: #fcfdf8; }
+.activity-choices button:hover { background: #e3efe1; }
+.dashboard-heading {
+  padding: clamp(20px, 4vw, 42px);
+  border: 1px solid #c8d9ca;
+  border-radius: 22px;
+  background: linear-gradient(125deg, #e0eee1, #f3f6ed);
+}
+@media (max-width: 600px) {
+  header nav.actions { overflow: visible; flex-wrap: wrap; }
+  header nav a { min-height: 44px; }
+  .workspace-label { font-size: 10px; }
+}
