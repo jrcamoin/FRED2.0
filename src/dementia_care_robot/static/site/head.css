@@ -70,3 +70,12 @@ html, body { font-family: var(--hf-font); background: #192521; }
   color: #eef8f3; text-decoration: none; font-weight: 650;
 }
 .head-companion:focus-visible { outline-color: #eef8f3; }
+
+@media (max-width: 460px) {
+  .head-buttons { gap: 6px; }
+  .head-buttons button, .head-companion { padding-inline: 12px; }
+}
+@media (max-height: 420px) and (min-width: 540px) {
+  .face { padding-top: 6vh; }
+  .eyes { margin-bottom: 6vh; }
+}
