@@ -7,6 +7,7 @@ const context = canvas.getContext('2d');
 const preview = document.getElementById('trackingPreview');
 const toggle = document.getElementById('trackingToggle');
 const status = document.getElementById('trackingStatus');
+let snapshot = false;
 let timer, stopped = false, streamActive = false, streamController;
 let streamMetrics = {fps: 0, latency: null, drops: 0}, pendingFrame = null;
 let displayedFrames = 0, displayWindow = performance.now();
@@ -70,7 +71,7 @@ function setPreviewStream() {
   if (preview.hidden) {
     streamController?.abort(); streamController = null; streamActive = false;
     videoContext.clearRect(0, 0, video.width, video.height);
-  } else if (!streamActive) {
+  } else if (!snapshot && !streamActive) {
     streamActive = true;
     streamController = new AbortController();
     readMjpeg(streamController.signal).catch(() => {
@@ -103,16 +104,32 @@ if (face.dataset.humanframe === '1') {
       request = new AbortController();
       const response = await fetch('/api/humanframe/tracking', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({preview: false}), signal: request.signal,
+        body: JSON.stringify({preview: snapshot && !preview.hidden}), signal: request.signal,
       });
       const data = await response.json();
       if (!response.ok) throw Error(data.error || 'SDK camera capture failed');
       if (stopped) return;
       if (!Number.isFinite(data.u) || !Number.isFinite(data.v)) throw Error('Invalid gaze coordinates');
-      displayGaze(data.u, data.v);
+      snapshot = data.mode === 'snapshot';
+      if (snapshot && streamActive) {
+        streamController?.abort();
+        streamActive = false;
+      }
+      if (snapshot && data.image && !preview.hidden) {
+        const image = new Image();
+        image.onload = () => {
+          if (stopped || preview.hidden) return;
+          video.width = image.naturalWidth;
+          video.height = image.naturalHeight;
+          videoContext.drawImage(image, 0, 0);
+        };
+        image.src = data.image;
+      }
+      if (data.neck_controls_gaze) displayGaze();
+      else displayGaze(data.u, data.v);
       const m = data.metrics || {};
       const display = `${streamMetrics.fps} displayed fps · ${streamMetrics.latency ?? '—'} ms frame age`;
-      status.textContent = `${data.boxes.length ? `Tracking ${data.boxes.length} face(s)` : 'No face detected'} · ${Math.round(m.capture_fps || 0)} capture fps · ${Math.round(m.detection_fps || 0)} YuNet fps · ${display}`;
+      status.textContent = `${data.neck_controls_gaze ? 'Neck controls gaze · ' : ''}${data.boxes.length ? `Tracking ${data.boxes.length} face(s)` : 'No face detected'} · ${Math.round(m.capture_fps || 0)} capture fps · ${Math.round(m.detection_fps || 0)} YuNet fps · ${display}`;
       canvas.width = data.width; canvas.height = data.height;
       context.clearRect(0, 0, canvas.width, canvas.height);
       data.boxes.forEach((box, index) => {

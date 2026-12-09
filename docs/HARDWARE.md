@@ -117,3 +117,34 @@ The resident ACTION switch acknowledges the currently displayed reminder. The HE
 ## Before final wiring
 
 Record the exact model or a clear photo of each LCD, microphone, speaker/amplifier, LED ring, switch, power supply, and Pico board. In particular, LED type, LED count, voltage, speaker amplification, microphone interface, and LCD input determine the final wiring and power design.
+
+## Camera-guided neck tracking on HumanFrame
+
+The team's [Purchase Items BOM](https://docs.google.com/spreadsheets/d/1AEMzJIMFx_HHfB2AypdnCez1nd1Cz7StFRUyzgmbNI8/edit#gid=142151505)
+lists a CM5 and carrier, an Arducam autofocus camera, a Raspberry Pi Pico,
+two Miuzei digital servos, and 7-inch GeeekPi and 10-inch Hosyond displays
+listed at 1024×600. Confirm the installed carrier and panel modes on the Pi.
+The launcher and FRED use the display's reported viewport.
+
+Use the camera on the moving head and verify its view turns with the neck.
+The Pi runs face detection through HumanFrame. The Pico applies the calibrated
+travel limits and moves at up to 12 degrees per second for automatic tracking.
+A fresh detection can request up to two degrees per axis. Centered, missing,
+and stale targets cause FRED to hold its current pose. The eye display keeps
+the gaze centered while the neck follows.
+
+Automatic tracking requires the Pico firmware in this repository and Core
+camera responses that provide `frame_id` and `frame_age_ms`. Older firmware
+continues to support manual neck commands, LEDs, and switches. With tracking
+unavailable, the display can still follow using the eyes.
+
+Before enabling motion, measure the usable pan and tilt ranges on the assembled
+neck, check travel and cable clearance, and validate the servo supply and
+independent power cutoff. Program these measured ranges into the Pico and
+confirm the two response directions at low travel. Then set
+`FRED_PICO_DEVICE` to the Pico's stable USB path, `FRED_NECK_TRACKING=1`, and
+`FRED_NECK_PAN_SIGN` and `FRED_NECK_TILT_SIGN` to the verified sign (`1` or
+`-1`) for the camera and mounting. Use the installed app's `fred.env`.
+Confirm tracking from both sides and then cover the camera, disconnect Pico
+USB, and stop FRED. In each case confirm no further commanded travel after
+the current correction. Repeat with both LCDs and the actual touch mapping.

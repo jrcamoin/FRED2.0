@@ -18,6 +18,7 @@ from .hardware import PicoBridge
 from .humanframe_integration import HumanFrameIntegration, HumanFrameModel
 from .config import offline_mode
 from .models import Assessment, CareProfile, CaregiverContact, FamiliarMedia, Reminder, ReminderStatus, ResponseFeedback, RiskLevel
+from .neck_tracking import NeckTracking, configured_directions
 from .notifications import DeliveryNotifier
 from .scheduler import ReminderScheduler
 from .security import DeviceSecrets
@@ -93,6 +94,12 @@ class RobotApplication:
         self.started_at=datetime.now(UTC); self.pico=PicoBridge(pico_device,self._hardware_event) if pico_device else None
         self._state_lock=threading.Lock(); self._state={"state":"idle","emotion":"calm","sequence":0,"speech":"","pan":0.0,"tilt":0.0}
         if self.pico:self.pico.start()
+        directions = configured_directions()
+        self.neck_tracking = NeckTracking(self.humanframe, self.pico, directions) if (
+            self.humanframe is not None and self.pico is not None and directions
+        ) else None
+        if self.neck_tracking:
+            self.neck_tracking.thread.start()
         self.store.record_health("boot","ok")
     def _hardware_event(self,switch,action):
         if switch=="help" and action=="press": self.notifier.notify(Assessment(RiskLevel.URGENT,"The physical help switch was pressed.","I am alerting your configured support person.")); self.set_status("alert")
@@ -141,12 +148,20 @@ class RobotApplication:
 
     def close(self):
         self._speech_stop.set()
+        if self.neck_tracking:
+            self.neck_tracking.close()
         if self.pico:
             self.pico.close()
 
     def robot_state(self):
         with self._state_lock:return dict(self._state)
+    @property
+    def neck_owns_gaze(self):
+        return bool(self.neck_tracking and self.pico.tracking_ready and self.neck_tracking.has_target)
+
     def move_neck(self,pan,tilt,speed=90):
+        if self.neck_tracking and self.pico.tracking_ready:
+            raise ValueError("Automatic tracking currently controls the neck")
         pan=max(-60.0,min(60.0,float(pan)));tilt=max(-25.0,min(25.0,float(tilt)))
         with self._state_lock:self._state.update(pan=pan,tilt=tilt)
         if self.pico:self.pico.move_neck(pan,tilt,speed)
@@ -451,7 +466,8 @@ def make_handler(app, head_only=False):
                 payload=json.loads(self.rfile.read(length))
                 if not isinstance(payload,dict) or type(payload.get("preview",False)) is not bool:
                     raise ValueError("Invalid tracking request")
-                self.json(app.humanframe.track(preview=payload.get("preview",False)));return
+                tracking = app.humanframe.track(preview=payload.get("preview", False))
+                self.json({**tracking, "neck_controls_gaze": app.neck_owns_gaze});return
             except ValueError as e:self.json({"error":str(e)},400);return
             except Exception as e:self.json({"error":str(e)},503);return
         if p=="/api/humanframe/speaker-test":
