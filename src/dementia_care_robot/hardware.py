@@ -95,6 +95,7 @@ class PicoBridge:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._connected = threading.Event()
+        self._tracking_ready = threading.Event()
         self._write_lock = threading.Lock()
         self._terminal_settings = None
         self.resolved_device: str | None = None
@@ -103,6 +104,21 @@ class PicoBridge:
     @property
     def connected(self) -> bool:
         return self._connected.is_set()
+
+    @property
+    def tracking_ready(self) -> bool:
+        return self.connected and self._tracking_ready.is_set()
+
+    def request_neck_status(self) -> None:
+        self._write(b"NECK_STATUS\n")
+
+    def track_neck(self, pan: float, tilt: float) -> None:
+        if self.tracking_ready:
+            self._write(f"TRACK {pan:.2f} {tilt:.2f}\n".encode())
+
+    def hold_tracking(self) -> None:
+        if self.tracking_ready:
+            self._write(b"TRACK_HOLD\n")
 
     def start(self) -> None:
         target = self._connection_loop if self._owns_stream else self._read_loop
@@ -143,6 +159,7 @@ class PicoBridge:
         with self._write_lock:
             stream, self._stream = self._stream, None
             self._connected.clear()
+            self._tracking_ready.clear()
             if not self._owns_stream or not stream:
                 return
             try:
@@ -174,6 +191,7 @@ class PicoBridge:
                 self._stream.write(data)
         except (OSError, ValueError):
             self._connected.clear()
+            self._tracking_ready.clear()
 
     def _read_loop(self) -> None:
         stream = self._stream
@@ -190,5 +208,9 @@ class PicoBridge:
     def handle_line(self, line: str) -> None:
         """Parse the deliberately small `SWITCH name action` Pico protocol."""
         parts = line.strip().split()
-        if len(parts) == 3 and parts[0] == "SWITCH" and parts[2] in {"PRESS", "RELEASE"}:
+        if parts == ["NECK_READY", "1"]:
+            self._tracking_ready.set()
+        elif parts == ["NECK_READY", "0"]:
+            self._tracking_ready.clear()
+        elif len(parts) == 3 and parts[0] == "SWITCH" and parts[2] in {"PRESS", "RELEASE"}:
             self.on_event(parts[1].lower(), parts[2].lower())

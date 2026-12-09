@@ -1,5 +1,6 @@
 """FRED Pico firmware (MicroPython): switches + WS2812/NeoPixel status ring."""
 
+import math
 import sys
 import time
 import uselect
@@ -43,7 +44,10 @@ poll.register(sys.stdin, uselect.POLLIN)
 if SERVO_OUTPUT_ENABLED:
     for axis in ("pan", "tilt"):
         values = SERVO_CALIBRATION[axis]
-        if None in values.values() or not (values["min_deg"] < 0 < values["max_deg"]):
+        if None in values.values() or not (
+            all(math.isfinite(value) for value in values.values())
+            and values["min_deg"] < 0 < values["max_deg"]
+        ):
             raise ValueError("Calibrate servo angles and pulses before enabling " + axis)
         pulses = (values["min_us"], values["center_us"], values["max_us"])
         if not (all(500 <= pulse <= 2500 for pulse in pulses) and
@@ -84,6 +88,7 @@ set_ring("idle")
 if SERVO_OUTPUT_ENABLED:
     servo_angle(pan_servo, "pan", 0); servo_angle(tilt_servo, "tilt", 0)
 last_tick = time.ticks_ms()
+tracking = False
 while True:
     now = time.ticks_ms(); update_neck(time.ticks_diff(now, last_tick) / 1000); last_tick = now
     for name, pin in switches.items():
@@ -98,6 +103,24 @@ while True:
         command = sys.stdin.readline().strip().split()
         if len(command) == 2 and command[0] == "LED":
             set_ring(command[1])
+        elif command == ["NECK_STATUS"]:
+            print("NECK_READY", int(SERVO_OUTPUT_ENABLED))
+        elif command == ["TRACK_HOLD"] and tracking:
+            for axis in ("pan", "tilt"):
+                neck["target_" + axis] = neck[axis]
+            tracking = False
+        elif len(command) == 3 and command[0] == "TRACK" and SERVO_OUTPUT_ENABLED:
+            try:
+                offsets = [float(value) for value in command[1:]]
+                if all(math.isfinite(offset) and abs(offset) <= 2 for offset in offsets):
+                    for axis, offset, limit in zip(("pan", "tilt"), offsets, (60, 25)):
+                        limits = SERVO_CALIBRATION[axis]
+                        target = max(-limit, min(limit, neck[axis] + offset))
+                        neck["target_" + axis] = max(limits["min_deg"], min(limits["max_deg"], target))
+                    neck["speed"] = 12
+                    tracking = True
+            except ValueError:
+                pass
         elif len(command) == 4 and command[0] == "NECK":
             try:
                 neck["target_pan"] = max(-60, min(60, float(command[1])))
@@ -107,6 +130,7 @@ while True:
                         limits = SERVO_CALIBRATION[axis]
                         neck["target_" + axis] = max(limits["min_deg"], min(limits["max_deg"], neck["target_" + axis]))
                 neck["speed"] = max(10, min(180, float(command[3])))
+                tracking = False
             except ValueError:
                 pass
     time.sleep_ms(10)
