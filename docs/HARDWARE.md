@@ -148,3 +148,18 @@ confirm the two response directions at low travel. Then set
 Confirm tracking from both sides and then cover the camera, disconnect Pico
 USB, and stop FRED. In each case confirm no further commanded travel after
 the current correction. Repeat with both LCDs and the actual touch mapping.
+
+## Local photo session
+
+In **Activities → Familiar photos**, open **Start a photo session**. Upload
+photos through the existing caregiver interface first. FRED shows one photo
+at a time and reads a prepared prompt. Use the on-screen buttons or tap to
+speak and say “next,” “repeat,” or “stop.” Voice commands are processed locally
+and their transcripts are discarded. The same camera and Pico tracking loop
+runs independently of the two displays.
+
+Set `ROBOT_OFFLINE_MODE=1` in FRED's `fred.env` and enable Core's
+`llm.offline_only` setting for the local-only configuration. In this mode Help
+alerts remain in the caregiver dashboard. SMS and external webhook delivery
+are unavailable. Wi-Fi setup and the existing local photo upload path can
+still be used.

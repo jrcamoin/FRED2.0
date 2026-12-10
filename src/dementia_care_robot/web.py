@@ -20,6 +20,7 @@ from .config import offline_mode
 from .models import Assessment, CareProfile, CaregiverContact, FamiliarMedia, Reminder, ReminderStatus, ResponseFeedback, RiskLevel
 from .neck_tracking import NeckTracking, configured_directions
 from .notifications import DeliveryNotifier
+from .reminiscence import PhotoSession
 from .scheduler import ReminderScheduler
 from .security import DeviceSecrets
 from .speech import OpenAITranscriber, SpeechNotConfigured
@@ -67,6 +68,9 @@ class RobotApplication:
         self.conversation = ConversationService(self.store, model, self.notifier)
         self.server_transcription = self.transcriber is not None
         self._voice_lock = threading.Lock()
+        self.photo_session = PhotoSession(lambda: (
+            item for item in self.store.list_media() if item.kind == "image"
+        ))
         self._speech_stop = threading.Event()
         self._speech_generation = 0
         self.started_at=datetime.now(UTC); self.pico=PicoBridge(pico_device,self._hardware_event) if pico_device else None
@@ -124,6 +128,34 @@ class RobotApplication:
         threading.Thread(target=monitor, daemon=True).start()
         return {"backend": "humanframe", "accepted": True, "simulated": bool(status.get("simulated"))}
 
+    def photo_prompt(self, text):
+        if not self.humanframe:
+            return False
+        self.set_status("speaking", text)
+        speech = self.speak_reply(text)
+        return bool(speech.get("accepted"))
+
+    def photo_voice_command(self):
+        current = self.photo_session.state()
+        if not current["active"] or not self.humanframe:
+            raise SpeechNotConfigured("Voice controls are unavailable.")
+        if not self._voice_lock.acquire(blocking=False):
+            raise SpeechNotConfigured("FRED is already listening.")
+        try:
+            if self.humanframe.audio_status().get("playing"):
+                raise SpeechNotConfigured("Wait for FRED to finish speaking.")
+            self.set_status("listening")
+            audio = self.humanframe.record_wav(3)
+            text = self.humanframe.transcribe_local(audio)
+        finally:
+            if self.robot_state()["state"] == "listening":
+                self.set_status("idle")
+            self._voice_lock.release()
+        command = self.photo_session.voice_command(text)
+        if command is None:
+            return {**self.photo_session.state(), "message": 'Try saying “next,” “repeat,” or “stop.”'}
+        return self.photo_session.command(command, current["revision"], self.photo_prompt)
+
     def close(self):
         self._speech_stop.set()
         if self.neck_tracking:
@@ -167,9 +199,10 @@ class RobotApplication:
             self._voice_lock.release()
     def health(self):
         disk=shutil.disk_usage(self.data_dir); network=False
-        try:
-            with socket.create_connection(("1.1.1.1",53),timeout=.4):network=True
-        except OSError:pass
+        if not offline_mode():
+            try:
+                with socket.create_connection(("1.1.1.1",53),timeout=.4):network=True
+            except OSError:pass
         power="connected"
         supplies=Path("/sys/class/power_supply")
         if supplies.exists():
@@ -184,7 +217,7 @@ class RobotApplication:
             except (OSError,subprocess.SubprocessError): pass
         self.store.record_health("heartbeat","ok")
         pico_status=(f"connected ({self.pico.resolved_device})" if self.pico and self.pico.connected else f"reconnecting ({self.pico.last_error or 'searching'})" if self.pico else "not configured")
-        return {"power":power,"network":"online" if network else "offline","pico":pico_status,"disk_free_gb":round(disk.free/1024**3,1),"uptime":str(datetime.now(UTC)-self.started_at).split('.')[0],"last_check_in":self.store.last_health("check_in")}
+        return {"power":power,"network":"local only" if offline_mode() else "online" if network else "offline","pico":pico_status,"disk_free_gb":round(disk.free/1024**3,1),"uptime":str(datetime.now(UTC)-self.started_at).split('.')[0],"last_check_in":self.store.last_health("check_in")}
 
 def _page(app,notice=""):
     """Render the resident-facing conversation, reminder, and photo screen."""
@@ -221,10 +254,32 @@ def _activities_page(app):
     <button type="button" id="activities-back" hidden>← All activities</button>
     <section class="card activity-panel" id="music-panel" aria-labelledby="music-title" hidden><h2 id="music-title">Favorite music</h2><p>Choose a familiar song or recording. Listen, sing along, or simply enjoy it together.</p><div class="music-list" aria-label="Favorite music">{music_tracks}</div><p id="music-now-playing" role="status" aria-live="polite">Choose a track to begin.</p><audio id="music-player" controls preload="none" aria-label="Favorite music player"></audio><button type="button" id="music-introduce" hidden>Hear FRED introduce this song</button><p class="muted">Does this song bring a place, person, or moment to mind? It is fine just to listen.</p></section>
     <section class="card activity-panel" id="activity-panel" aria-labelledby="activity-title" hidden><h2 id="activity-title">Find a pair</h2><p id="activity-instructions">Tap two cards to find pictures that match.</p><div id="activity-content"></div><p id="activity-feedback" role="status" aria-live="polite"></p><button type="button" id="activity-next">New round</button></section>
-    <section class="card activity-panel" id="familiar-photos" hidden><h2>Familiar photos</h2><p>Take your time looking together.</p><div class="gallery">{photo_cards}</div><p class="muted">It is okay if a memory does not come to mind. You can simply enjoy the photo.</p></section>
+    <section class="card activity-panel" id="familiar-photos" hidden><h2>Familiar photos</h2><p><a class="button" href="/reminiscence">Start a photo session</a></p><div class="gallery">{photo_cards}</div><p class="muted">It is okay if a memory does not come to mind. You can simply enjoy the photo.</p></section>
     <div id="puzzle-photos" hidden>{''.join(f'<img src="{html.escape(m.uri, quote=True)}" alt="{html.escape(m.description or m.title, quote=True)}">' for m in photos)}</div>
     <p><a href="/app">← Back to FRED</a></p><script src="/static/site/activities.js" defer></script>'''
     return _layout("Activities", body, activities=True)
+
+def _reminiscence_page():
+    return _layout("Photo session", '''
+    <section class="card photo-session">
+      <h1>Look at photos together</h1>
+      <figure id="session-photo" hidden>
+        <img id="session-image" alt="">
+        <figcaption id="session-caption"></figcaption>
+      </figure>
+      <p id="session-prompt" role="status"></p>
+      <p id="session-feedback" role="status"></p>
+      <div class="actions">
+        <button type="button" data-photo-command="start">Start</button>
+        <button type="button" data-photo-command="voice" hidden>Tap to speak</button>
+        <button type="button" data-photo-command="next" hidden>Next photo</button>
+        <button type="button" data-photo-command="repeat" hidden>Repeat prompt</button>
+        <button type="button" data-photo-command="stop" hidden>Stop</button>
+      </div>
+    </section>
+    <script src="/static/site/reminiscence.js" defer></script>
+    ''', activities=True)
+
 
 def _head_page():
     """Fullscreen expressive face for the head LCD; camera processing stays local."""
@@ -367,6 +422,10 @@ def make_handler(app, head_only=False):
             if asset is not None:self.send(asset,kind=mimetypes.guess_type(p.path)[0] or "application/octet-stream");return
             self.send_error(404);return
         if p.path in {"/app", "/app/"}:app.scheduler.deliver_due();self.send(_page(app,notice));return
+        if p.path == "/reminiscence":
+            self.send(_reminiscence_page());return
+        if p.path == "/api/reminiscence":
+            self.json(app.photo_session.state());return
         if p.path in {"/activities", "/activities/"}:self.send(_activities_page(app));return
         if p.path=="/caregiver":
             if caregiver_auth_enabled() and not app.store.configured():self.send(_onboarding());return
@@ -395,6 +454,24 @@ def make_handler(app, head_only=False):
             try:
                 f=self.form(4096); updated=app.store.update_delivery_status(f["MessageSid"],f["MessageStatus"]);self.send(b"ok" if updated else b"unknown",200,"text/plain");return
             except (KeyError,ValueError):self.send_error(400);return
+        if p == "/api/reminiscence":
+            try:
+                if not 0 < length <= 128:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(length))
+                command = payload.get("command") if isinstance(payload, dict) else None
+                if command not in ("start", "next", "repeat", "stop", "voice"):
+                    raise ValueError
+            except (ValueError, TypeError):
+                self.json({"error": "Invalid photo session command."},400);return
+            try:
+                result = (app.photo_voice_command() if command == "voice"
+                          else app.photo_session.command(command, speak=app.photo_prompt))
+                self.json(result);return
+            except SpeechNotConfigured as error:
+                self.json({"error": str(error)},503);return
+            except Exception:
+                self.json({"error": "Voice is unavailable. You can still use the screen."},503);return
         if p=="/api/conversation":
             try:
                 if not 0<length<=16384:raise ValueError("Message is too large or empty.")

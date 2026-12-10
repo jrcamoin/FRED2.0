@@ -53,6 +53,12 @@ class HumanFrameIntegration:
     def audio_status(self):
         return self.client.audio.status()
 
+    def transcribe_local(self, audio, content_type="audio/wav"):
+        capabilities = self.status().get("capabilities", {})
+        if capabilities.get("transcription_local_only") is not True:
+            raise RemoteServiceError("Local transcription is unavailable on this Runtime.")
+        return self.client.audio.transcribe(audio, content_type=content_type, local_only=True)["text"]
+
     def transcribe(self, audio, content_type="audio/wav"):
         # Detect an old Runtime before requesting an endpoint it does not have.
         if not self.status().get("capabilities", {}).get("audio_transcription"):
@@ -60,9 +66,7 @@ class HumanFrameIntegration:
         if not hasattr(self.client.audio, "transcribe"):
             raise RemoteServiceError("Update Core and redeploy FRED to install the current SDK.")
         if offline_mode():
-            if self.status().get("capabilities", {}).get("transcription_local_only") is not True:
-                raise RemoteServiceError("Update Core for private local transcription.")
-            return self.client.audio.transcribe(audio, content_type=content_type, local_only=True)["text"]
+            return self.transcribe_local(audio, content_type)
         try:
             return self.client.audio.transcribe(audio, content_type=content_type)["text"]
         except Exception as error:

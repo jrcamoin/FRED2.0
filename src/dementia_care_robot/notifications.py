@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .config import offline_mode
 from .models import AlertDelivery, Assessment
 from .storage import SQLiteStore
 
@@ -24,6 +25,12 @@ class DeliveryNotifier:
         # freeze the resident interface or reminder scheduler.
         for contact in self.store.contacts():
             now=datetime.now(UTC); item=AlertDelivery(uuid.uuid4().hex,contact.contact_id,assessment.reason,assessment.risk,"queued",0,now,now)
+            if offline_mode():
+                self.store.save_delivery(AlertDelivery(
+                    item.delivery_id, item.contact_id, item.reason, item.risk,
+                    "local_only", 0, now, now,
+                ))
+                continue
             self.store.save_delivery(item)
             threading.Thread(target=self._deliver,args=(item,contact.channel,contact.destination),daemon=True).start()
 
