@@ -8,6 +8,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from ipaddress import ip_address
 from urllib.parse import parse_qs, quote, urlparse
 
 from .api_errors import RemoteServiceError
@@ -367,19 +368,73 @@ def _multipart(handler,length):
         result[name]=(filename,part.get_content_type(),data) if filename else data.decode(errors="replace")
     return result
 
+_PORTAL_STYLES = {
+    "/static/site/upload.css",
+}
+
+
+def _upload_portal(notice="", signed_in=False):
+    message = f'<p role="status">{html.escape(notice)}</p>' if notice else ""
+    form = (
+        '<form method="post" action="/upload" enctype="multipart/form-data">'
+        '<label>Title <input name="title" maxlength="120" required></label>'
+        '<label>Description <input name="description" maxlength="300"></label>'
+        '<label>Photo <input type="file" name="file" accept="image/jpeg,image/png,image/webp" required></label>'
+        '<button>Upload photo</button></form>'
+        if signed_in else
+        '<form method="post" action="/login"><label>Caregiver password '
+        '<input name="password" type="password" autocomplete="current-password" required></label>'
+        '<button>Sign in</button></form>'
+    )
+    styles = "".join(f'<link rel="stylesheet" href="{path}">' for path in sorted(_PORTAL_STYLES))
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>FRED caregiver uploads</title>{styles}</head>
+    <body><main><section class="card"><h1>Caregiver photo uploads</h1>{message}{form}
+    </section></main></body></html>'''.encode()
+
+
 # Bind an application instance to a standard-library HTTP handler class. The
 # unusual one-space indentation below keeps the existing compact handler intact.
-def make_handler(app, head_only=False):
+def make_handler(app, head_only=False, *, upload_host=None):
  class Handler(BaseHTTPRequestHandler):
+    def trusted_request(self):
+        if any(header in self.headers for header in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP")):
+            return False
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1:
+            return False
+        try:
+            host = urlparse("//" + hosts[0])
+            if host.username is not None or host.path or host.query or host.fragment:
+                return False
+            if upload_host:
+                return host.hostname == upload_host
+            return ip_address(self.client_address[0]).is_loopback and host.hostname in {
+                "localhost", "127.0.0.1", "::1"
+            }
+        except ValueError:
+            return False
+
     def auth(self):
-        c=SimpleCookie(self.headers.get("Cookie","")); return "fred_session" in c and app.secrets.valid_session(c["fred_session"].value)
+        cookies = SimpleCookie(self.headers.get("Cookie", ""))
+        name = "fred_upload_session" if upload_host else "fred_session"
+        scope = "upload" if upload_host else "caregiver"
+        return name in cookies and app.secrets.valid_session(cookies[name].value, scope=scope)
     def redirect(self,path,notice=""):
         self.send_response(303); self.send_header("Location",path+("?notice="+quote(notice) if notice else "")); self.end_headers()
     def send(self,body,status=200,kind="text/html; charset=utf-8",headers=None):
         self.send_response(status); self.send_header("Content-Type",kind); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if upload_host:
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("Referrer-Policy", "no-referrer")
         for key,value in (headers or {}).items():self.send_header(key,value)
         self.end_headers(); self.wfile.write(body)
     def session_cookie(self):
+        if upload_host:
+            token = app.secrets.issue_session(900, scope="upload")
+            return f"fred_upload_session={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=900"
         secure="; Secure" if isinstance(self.connection,ssl.SSLSocket) else ""
         return f"fred_session={app.secrets.issue_session()}; HttpOnly; SameSite=Strict; Path=/{secure}"
     def json(self,payload,status=200):self.send(json.dumps(payload).encode(),status,"application/json")
@@ -390,7 +445,16 @@ def make_handler(app, head_only=False):
     def do_GET(self):
         # GET routes render the two interfaces and decrypt uploaded media only
         # when it is requested; encrypted bytes remain on disk at rest.
+        if not self.trusted_request():
+            self.send_error(403);return
         p=urlparse(self.path); notice=parse_qs(p.query).get("notice",[""])[0]
+        if upload_host:
+            if p.path in {"/", "/caregiver"}:
+                message = notice if app.store.configured() else "Set up the caregiver password on FRED first."
+                self.send(_upload_portal(message, self.auth()));return
+            if p.path in _PORTAL_STYLES:
+                self.send(public_asset(p.path), kind="text/css");return
+            self.send_error(404);return
         if head_only and p.path not in {"/", "/head", "/head/", "/api/robot-state", "/api/humanframe/camera.mjpg", "/static/site/wake-voice.js", "/static/site/head-tracking.js", "/static/site/head-emotions.js", "/static/site/hri-gaze.js", "/static/site/robot-voice.js", "/health"}:
             self.send_error(404);return
         if head_only and p.path=="/":self.send(_head_page());return
@@ -400,6 +464,8 @@ def make_handler(app, head_only=False):
             try:self.json(app.humanframe.status());return
             except Exception:self.json({"error":"Unable to reach HumanFrame Runtime"},503);return
         if p.path=="/api/humanframe/camera.mjpg":
+            if caregiver_auth_enabled() and not self.auth():
+                self.send_error(403);return
             if app.humanframe is None:self.json({"error":"HumanFrame SDK unavailable"},503);return
             try: upstream=app.humanframe.camera_stream()
             except Exception:self.json({"error":"HumanFrame camera stream unavailable"},503);return
@@ -438,15 +504,21 @@ def make_handler(app, head_only=False):
                 return
         self.send_error(404)
     def do_POST(self):
-        # Public resident actions are handled before the caregiver auth gate.
+        if not self.trusted_request():
+            self.send_error(403);return
+        # Robot-local resident actions are handled before the caregiver auth gate.
         # Caregiver mutations below the gate require a session on deployed devices.
         origin=self.headers.get("Origin")
+        if upload_host and origin != f"https://{self.headers['Host']}":
+            self.send_error(403);return
         if origin and origin not in {f"http://{self.headers.get('Host')}",f"https://{self.headers.get('Host')}"}:
             self.send_error(403,"Cross-origin request blocked");return
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             self.send_error(403,"Cross-site request blocked");return
         p=urlparse(self.path).path; length=int(self.headers.get("Content-Length","0"))
         if head_only and p not in {"/api/conversation", "/api/status", "/api/neck", "/api/voice", "/api/humanframe/voice", "/api/humanframe/tracking", "/api/humanframe/speaker-test"}:
+            self.send_error(404);return
+        if upload_host and p not in {"/login", "/upload"}:
             self.send_error(404);return
         if p=="/api/delivery-status":
             supplied=parse_qs(urlparse(self.path).query).get("token",[""])[0]
@@ -501,6 +573,8 @@ def make_handler(app, head_only=False):
                 payload=json.loads(self.rfile.read(length))
                 if not isinstance(payload,dict) or type(payload.get("preview",False)) is not bool:
                     raise ValueError("Invalid tracking request")
+                if payload.get("preview") and caregiver_auth_enabled() and not self.auth():
+                    self.send_error(403);return
                 tracking = app.humanframe.track(preview=payload.get("preview", False))
                 self.json({**tracking, "neck_controls_gaze": app.neck_owns_gaze});return
             except ValueError as e:self.json({"error":str(e)},400);return
@@ -547,10 +621,17 @@ def make_handler(app, head_only=False):
             except (KeyError,ValueError) as e:self.send(_onboarding(max(1,min(3,int(locals().get('step',1)))),str(e)),400);return
         if p=="/login":
             if not app.store.configured():self.redirect("/caregiver");return
-            f=self.form(); stored=app.store.setting("caregiver_password_hash")
-            if not DeviceSecrets.verify_password(f.get("password",""),stored):self.send(_login("Incorrect password."),401);return
+            try:
+                f = self.form()
+            except (ValueError, UnicodeError):
+                self.send_error(400);return
+            stored=app.store.setting("caregiver_password_hash")
+            if not DeviceSecrets.verify_password(f.get("password",""),stored):
+                page = _upload_portal("Incorrect password.") if upload_host else _login("Incorrect password.")
+                self.send(page,401);return
             self.send_response(303);self.send_header("Location","/caregiver");self.send_header("Set-Cookie",self.session_cookie());self.end_headers();return
-        if caregiver_auth_enabled() and not self.auth():self.send(_login("Please sign in."),401);return
+        if (upload_host or caregiver_auth_enabled()) and not self.auth():
+            self.send(_upload_portal("Please sign in.") if upload_host else _login("Please sign in."),401);return
         try:
             if p=="/reminders":
                 f=self.form(); local=datetime.fromisoformat(f["due_at"]).astimezone(); rec=f.get("recurrence","none")
@@ -572,27 +653,58 @@ def make_handler(app, head_only=False):
                 if length>12_000_000:raise ValueError("File is larger than 12 MB.")
                 f=_multipart(self,length); filename,kind,data=f["file"]; allowed={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","audio/webm":"webm","audio/mpeg":"mp3","audio/wav":"wav"}
                 if kind not in allowed or not data:raise ValueError("Choose a supported photo or audio file.")
+                if upload_host and not kind.startswith("image/"):raise ValueError("Choose a supported photo.")
                 purpose=f.get("purpose","media")
                 if purpose not in {"media","music"} or (purpose=="music" and not kind.startswith("audio/")):raise ValueError("Favorite music must be an audio file.")
                 ident=uuid.uuid4().hex; name=f"{ident}.{allowed[kind]}";(app.media_dir/(name+".enc")).write_bytes(app.secrets.encrypt_bytes(data)); media_kind="music" if purpose=="music" else "audio" if kind.startswith("audio/") else "image";app.store.add_media(FamiliarMedia(ident,str(f["title"])[:120],"/local-media/"+name,media_kind,str(f.get("description",""))[:300]));self.redirect("/caregiver","Family media encrypted and uploaded.");return
             if p=="/data/delete":
                 for path in app.media_dir.glob("*.enc"):path.unlink()
                 app.store.delete_personal_data();self.redirect("/caregiver","Personal data deleted.");return
-        except (KeyError,ValueError) as e:self.send_error(400,str(e));return
+        except (KeyError,ValueError) as e:
+            if upload_host:
+                self.send(_upload_portal("Choose a JPEG, PNG, or WebP photo under 12 MB.", True),400);return
+            self.send_error(400,str(e));return
         self.send_error(404)
     def log_message(self,fmt,*args):print("WEB:",fmt%args)
  return Handler
 
-def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile=None,keyfile=None,pico_device=None,head_port=8081):
+def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile=None,keyfile=None,pico_device=None,head_port=8081, *, upload_config=None):
     """Start FRED's HTTP server and the background reminder-delivery loop."""
+    if host not in {"127.0.0.1", "localhost"}:
+        raise ValueError("Robot display listeners require loopback. Use the HTTPS upload portal for LAN access.")
     if head_port is not None and head_port == port:raise ValueError("Head port must differ from the main port")
-    app=RobotApplication(Path(data_dir),pico_device);server=ThreadingHTTPServer((host,port),make_handler(app))
-    try:head_server=ThreadingHTTPServer((host,head_port),make_handler(app,head_only=True)) if head_port is not None else None
-    except Exception:server.server_close();raise
-    if certfile and keyfile:
-        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(certfile,keyfile)
-        server.socket=ctx.wrap_socket(server.socket,server_side=True)
-        if head_server:head_server.socket=ctx.wrap_socket(head_server.socket,server_side=True)
+    upload_context = None
+    if upload_config:
+        upload_address, upload_port, upload_cert, upload_key = upload_config
+        address = ip_address(upload_address)
+        if address.version != 4 or address.is_loopback or address.is_unspecified or not address.is_private:
+            raise ValueError("The upload portal requires the Pi's specific private IPv4 address")
+        upload_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        upload_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        upload_context.load_cert_chain(upload_cert, upload_key)
+    app = RobotApplication(Path(data_dir), pico_device)
+    listeners = []
+    def listener(bind, handler, context=None):
+        server = ThreadingHTTPServer(bind, handler)
+        listeners.append(server)
+        if context:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        return server
+    try:
+        ctx = None
+        if certfile and keyfile:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(certfile,keyfile)
+        server = listener((host, port), make_handler(app), ctx)
+        if head_port is not None:
+            listener((host, head_port), make_handler(app, head_only=True), ctx)
+        if upload_context:
+            listener((upload_address, upload_port), make_handler(app, upload_host=upload_address), upload_context)
+    except BaseException:
+        for active in listeners:
+            active.server_close()
+        app.close()
+        raise
     stop=threading.Event()
     def loop():
         while not stop.wait(1):
@@ -609,12 +721,16 @@ def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile
                 with app._state_lock:
                     app._state["camera_error"] = "Native camera tracking could not start"
         threading.Thread(target=start_camera, name="fred-camera-start", daemon=True).start()
-    if head_server:threading.Thread(target=head_server.serve_forever,kwargs={"poll_interval":.5},daemon=True).start()
+    for active in listeners[1:]:
+        threading.Thread(target=active.serve_forever, kwargs={"poll_interval": .5}, daemon=True).start()
     if open_browser:threading.Timer(.5,lambda:webbrowser.open(f'{"https" if certfile else "http"}://{host}:{port}')).start()
-    print(f'FRED running at {"https" if certfile else "http"}://{host}:{port}' + (f'; head at {"https" if certfile else "http"}://{host}:{head_port}' if head_server else '; head at /head'))
+    print(f'FRED running at {"https" if certfile else "http"}://{host}:{port}' + (f'; head at {"https" if certfile else "http"}://{host}:{head_port}' if head_port is not None else '; head at /head'))
     try:server.serve_forever(.5)
     except KeyboardInterrupt:pass
     finally:
         stop.set()
-        if head_server:head_server.shutdown();head_server.server_close()
-        server.server_close();app.close()
+        for active in listeners[1:]:
+            active.shutdown()
+        for active in listeners:
+            active.server_close()
+        app.close()

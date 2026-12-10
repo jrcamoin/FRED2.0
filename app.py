@@ -32,6 +32,13 @@ def main():
 
     # Raw Pico serial access is intentionally opt-in, not a HumanFrame SDK API.
     pico = os.environ.get("FRED_PICO_DEVICE") or os.environ.get("ROBOT_PICO_DEVICE") or None
+    upload_host = os.environ.get("FRED_UPLOAD_ADDRESS")
+    upload_config = (
+        upload_host,
+        int(os.environ.get("FRED_UPLOAD_PORT", "8443")),
+        os.environ["FRED_UPLOAD_CERT"],
+        os.environ["FRED_UPLOAD_KEY"],
+    ) if upload_host else None
     serve(
         data_dir=data_dir,
         host="127.0.0.1",
@@ -39,6 +46,7 @@ def main():
         head_port=None,
         open_browser=False,
         pico_device=pico,
+        upload_config=upload_config,
     )
 
 

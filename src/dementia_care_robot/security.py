@@ -60,17 +60,21 @@ class DeviceSecrets:
         except (ValueError, TypeError):
             return False
 
-    def issue_session(self, ttl_seconds: int = 43_200) -> str:
+    def issue_session(self, ttl_seconds: int = 43_200, *, scope="caregiver") -> str:
         """Create a self-contained session token signed by this device."""
         payload = base64.urlsafe_b64encode(json.dumps({"exp": int(time.time()) + ttl_seconds, "nonce": secrets.token_hex(8)}).encode()).decode()
-        signature = hmac.new(self.signing_key, payload.encode(), hashlib.sha256).hexdigest()
+        signature = self._sign_session(payload, scope)
         return payload + "." + signature
 
-    def valid_session(self, token: str) -> bool:
+    def _sign_session(self, payload, scope):
+        key = self.signing_key if scope == "caregiver" else hmac.digest(self.signing_key, scope.encode(), "sha256")
+        return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
+
+    def valid_session(self, token: str, *, scope="caregiver") -> bool:
         """Accept only unmodified tokens whose expiration time has not passed."""
         try:
             payload, signature = token.split(".", 1)
-            valid = hmac.compare_digest(signature, hmac.new(self.signing_key, payload.encode(), hashlib.sha256).hexdigest())
+            valid = hmac.compare_digest(signature, self._sign_session(payload, scope))
             data = json.loads(base64.urlsafe_b64decode(payload))
             return valid and int(data["exp"]) >= int(time.time())
         except (ValueError, KeyError, json.JSONDecodeError):
