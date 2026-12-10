@@ -1,6 +1,6 @@
 """Dependency-free resident and caregiver web interfaces for the local device."""
 
-import base64, html, json, mimetypes, os, shutil, socket, ssl, subprocess, threading, uuid, webbrowser
+import base64, html, json, mimetypes, os, shutil, socket, ssl, subprocess, threading, time, uuid, webbrowser
 from datetime import UTC, datetime
 from email.parser import BytesParser
 from email.policy import default
@@ -397,6 +397,8 @@ def _upload_portal(notice="", signed_in=False):
 # Bind an application instance to a standard-library HTTP handler class. The
 # unusual one-space indentation below keeps the existing compact handler intact.
 def make_handler(app, head_only=False, *, upload_host=None):
+ login_lock = threading.Lock()
+ login_attempts = []
  class Handler(BaseHTTPRequestHandler):
     def trusted_request(self):
         if any(header in self.headers for header in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP")):
@@ -620,6 +622,13 @@ def make_handler(app, head_only=False, *, upload_host=None):
                 if step==3:app.store.add_contact(CaregiverContact(uuid.uuid4().hex,f["name"],f["channel"],f["destination"]));self.redirect("/caregiver","Setup complete. Sign in.");return
             except (KeyError,ValueError) as e:self.send(_onboarding(max(1,min(3,int(locals().get('step',1)))),str(e)),400);return
         if p=="/login":
+            if upload_host:
+                with login_lock:
+                    now = time.monotonic()
+                    login_attempts[:] = [stamp for stamp in login_attempts if now - stamp < 60]
+                    if len(login_attempts) >= 6:
+                        self.send(_upload_portal("Too many sign-in attempts. Try again in a minute."),429);return
+                    login_attempts.append(now)
             if not app.store.configured():self.redirect("/caregiver");return
             try:
                 f = self.form()
@@ -673,22 +682,22 @@ def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile
     if host not in {"127.0.0.1", "localhost"}:
         raise ValueError("Robot display listeners require loopback. Use the HTTPS upload portal for LAN access.")
     if head_port is not None and head_port == port:raise ValueError("Head port must differ from the main port")
-    upload_context = None
-    if upload_config:
-        upload_address, upload_port, upload_cert, upload_key = upload_config
-        address = ip_address(upload_address)
-        if address.version != 4 or address.is_loopback or address.is_unspecified or not address.is_private:
-            raise ValueError("The upload portal requires the Pi's specific private IPv4 address")
-        upload_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        upload_context.minimum_version = ssl.TLSVersion.TLSv1_2
-        upload_context.load_cert_chain(upload_cert, upload_key)
     app = RobotApplication(Path(data_dir), pico_device)
     listeners = []
     def listener(bind, handler, context=None):
-        server = ThreadingHTTPServer(bind, handler)
+        class Listener(ThreadingHTTPServer):
+            def process_request_thread(self, request, client_address):
+                if context is None:
+                    super().process_request_thread(request, client_address)
+                    return
+                try:
+                    request.settimeout(15)
+                    with context.wrap_socket(request, server_side=True) as secure:
+                        super().process_request_thread(secure, client_address)
+                except OSError:
+                    self.shutdown_request(request)
+        server = Listener(bind, handler)
         listeners.append(server)
-        if context:
-            server.socket = context.wrap_socket(server.socket, server_side=True)
         return server
     try:
         ctx = None
@@ -698,13 +707,26 @@ def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile
         server = listener((host, port), make_handler(app), ctx)
         if head_port is not None:
             listener((host, head_port), make_handler(app, head_only=True), ctx)
-        if upload_context:
-            listener((upload_address, upload_port), make_handler(app, upload_host=upload_address), upload_context)
     except BaseException:
         for active in listeners:
             active.server_close()
         app.close()
         raise
+    if upload_config:
+        try:
+            upload_address, upload_port, upload_cert, upload_key = upload_config
+            address = ip_address(upload_address)
+            if address.version != 4 or address.is_loopback or address.is_unspecified or not address.is_private:
+                raise ValueError("Expected the Pi's private IPv4 address")
+            if not upload_cert or not upload_key:
+                raise ValueError("HTTPS certificate and key are required")
+            upload_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            upload_context.minimum_version = ssl.TLSVersion.TLSv1_2
+            upload_context.load_cert_chain(upload_cert, upload_key)
+            listener((upload_address, int(upload_port)), make_handler(app, upload_host=upload_address), upload_context)
+        except (OSError, ValueError):
+            # A missing Wi-Fi address or certificate must not take down either display.
+            print("FRED Wi-Fi uploads unavailable. Check the configured address, port and TLS files.")
     stop=threading.Event()
     def loop():
         while not stop.wait(1):

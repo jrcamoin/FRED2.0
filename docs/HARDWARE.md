@@ -163,3 +163,24 @@ Set `ROBOT_OFFLINE_MODE=1` in FRED's `fred.env` and enable Core's
 alerts remain in the caregiver dashboard. SMS and external webhook delivery
 are unavailable. Wi-Fi setup and the existing local photo upload path can
 still be used.
+
+### Caregiver photo uploads over Wi-Fi
+
+The robot displays and resident APIs listen on loopback. Do not proxy these
+ports onto Wi-Fi. For photo uploads, create the caregiver password on the
+robot and enable the separate HTTPS listener in `fred.env`:
+
+```text
+FRED_UPLOAD_ADDRESS=<Pi's private Wi-Fi IPv4 address>
+FRED_UPLOAD_PORT=8443
+FRED_UPLOAD_CERT=<TLS certificate file>
+FRED_UPLOAD_KEY=<TLS private key file>
+```
+
+Use a certificate the caregiver's browser trusts, with the configured IP
+address listed in its subject alternative names. Open the configured HTTPS
+address on the caregiver device. This listener accepts photos after sign-in
+and cannot retrieve photos or reach the resident screens, session APIs, or
+sensors. If the listener cannot start because the Wi-Fi address or TLS files
+are unavailable, both local screens continue to work. Start with a trusted
+local network and keep the private key readable only by the service account.

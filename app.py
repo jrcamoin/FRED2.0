@@ -35,9 +35,9 @@ def main():
     upload_host = os.environ.get("FRED_UPLOAD_ADDRESS")
     upload_config = (
         upload_host,
-        int(os.environ.get("FRED_UPLOAD_PORT", "8443")),
-        os.environ["FRED_UPLOAD_CERT"],
-        os.environ["FRED_UPLOAD_KEY"],
+        os.environ.get("FRED_UPLOAD_PORT", "8443"),
+        os.environ.get("FRED_UPLOAD_CERT"),
+        os.environ.get("FRED_UPLOAD_KEY"),
     ) if upload_host else None
     serve(
         data_dir=data_dir,
