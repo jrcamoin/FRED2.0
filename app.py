@@ -31,7 +31,8 @@ def main():
     os.environ["ROBOT_CAREGIVER_AUTH_ENABLED"] = "1"
 
     # Raw Pico serial access is intentionally opt-in, not a HumanFrame SDK API.
-    pico = os.environ.get("FRED_PICO_DEVICE") or os.environ.get("ROBOT_PICO_DEVICE") or None
+    uart = os.environ.get("FRED_PICO_UART_DEVICE")
+    pico = uart or os.environ.get("FRED_PICO_DEVICE") or os.environ.get("ROBOT_PICO_DEVICE") or None
     upload_host = os.environ.get("FRED_UPLOAD_ADDRESS")
     upload_config = (
         upload_host,
@@ -46,6 +47,7 @@ def main():
         head_port=None,
         open_browser=False,
         pico_device=pico,
+        pico_gpio_uart=bool(uart),
         upload_config=upload_config,
     )
 

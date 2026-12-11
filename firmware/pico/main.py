@@ -14,6 +14,10 @@ ACTION_SWITCH_PIN = 15
 BRIGHTNESS = 0.12
 PAN_SERVO_PIN = 18
 TILT_SERVO_PIN = 19
+# Set to (UART id, TX GPIO, RX GPIO) after checking the connector's wiring.
+# None selects the legacy USB CDC transport. Servo pin numbers are independent.
+UART_PINS = None
+UART_BAUDRATE = 115200
 # Keep new, uncalibrated servos de-energized. Set True only after verifying
 # the servo model, power rail, horn orientation, pulse range, and hard stops.
 SERVO_OUTPUT_ENABLED = False
@@ -39,8 +43,51 @@ switches = {
     "ACTION": Pin(ACTION_SWITCH_PIN, Pin.IN, Pin.PULL_UP),
 }
 previous = {name: pin.value() for name, pin in switches.items()}
-poll = uselect.poll()
-poll.register(sys.stdin, uselect.POLLIN)
+uart = None
+if UART_PINS is None:
+    poll = uselect.poll()
+    poll.register(sys.stdin, uselect.POLLIN)
+else:
+    from machine import UART
+    bus, tx, rx = UART_PINS
+    if tx == rx or tx in (LED_PIN, HELP_SWITCH_PIN, ACTION_SWITCH_PIN, PAN_SERVO_PIN, TILT_SERVO_PIN) or rx in (LED_PIN, HELP_SWITCH_PIN, ACTION_SWITCH_PIN, PAN_SERVO_PIN, TILT_SERVO_PIN):
+        raise ValueError("UART GPIOs must be distinct from switches, LEDs, and servos")
+    uart = UART(bus, baudrate=UART_BAUDRATE, bits=8, parity=None, stop=1,
+                tx=Pin(tx), rx=Pin(rx), timeout=0, timeout_char=0)
+uart_line = bytearray()
+uart_dropping = False
+
+
+def commands():
+    global uart_dropping
+    if uart is None:
+        if poll.poll(0):
+            yield sys.stdin.readline().strip().split()
+        return
+    available = uart.any()
+    if not available:
+        return
+    for byte in uart.read(min(available, 64)) or b"":
+        if byte == 10:
+            if not uart_dropping:
+                try:
+                    yield uart_line.decode().strip().split()
+                except UnicodeError:
+                    pass
+            del uart_line[:]
+            uart_dropping = False
+        elif not uart_dropping:
+            if len(uart_line) < 64:
+                uart_line.append(byte)
+            else:
+                uart_dropping = True
+
+
+def emit(message):
+    if uart is None:
+        print(message)
+    else:
+        uart.write((message + "\n").encode())
 if SERVO_OUTPUT_ENABLED:
     for axis in ("pan", "tilt"):
         values = SERVO_CALIBRATION[axis]
@@ -98,13 +145,12 @@ while True:
             current = pin.value()
             if current != previous[name]:
                 previous[name] = current
-                print("SWITCH", name, "PRESS" if current == 0 else "RELEASE")
-    if poll.poll(0):
-        command = sys.stdin.readline().strip().split()
+                emit("SWITCH " + name + (" PRESS" if current == 0 else " RELEASE"))
+    for command in commands():
         if len(command) == 2 and command[0] == "LED":
             set_ring(command[1])
         elif command == ["NECK_STATUS"]:
-            print("NECK_READY", int(SERVO_OUTPUT_ENABLED))
+            emit("NECK_READY " + str(int(SERVO_OUTPUT_ENABLED)))
         elif command == ["TRACK_HOLD"] and tracking:
             for axis in ("pan", "tilt"):
                 neck["target_" + axis] = neck[axis]

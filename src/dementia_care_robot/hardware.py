@@ -1,13 +1,15 @@
-"""Raspberry Pi diagnostics and the USB serial bridge to Pico firmware."""
+"""Raspberry Pi diagnostics and the USB or GPIO UART bridge to Pico firmware."""
 
 import os
 import platform
 import re
+import select
 import shutil
 import subprocess
 import sys
 import threading
 import termios
+import time
 import tty
 from collections.abc import Callable
 from pathlib import Path
@@ -84,12 +86,16 @@ def _command_has_device(command: str) -> bool:
 
 
 class PicoBridge:
-    """Line-oriented USB bridge to the Pico hardware controller."""
+    """Line-oriented bridge to the Pico hardware controller."""
 
     VALID_STATES = {"idle", "listening", "thinking", "speaking", "alert", "off"}
 
-    def __init__(self, device: str, on_event: Callable[[str, str], None], stream: BinaryIO | None = None) -> None:
+    def __init__(self, device: str, on_event: Callable[[str, str], None], stream: BinaryIO | None = None, *, gpio_uart: bool = False) -> None:
         self.device, self.on_event = device, on_event
+        if gpio_uart and (device == "auto" or not Path(device).is_absolute()):
+            raise ValueError("GPIO UART requires the explicit /dev path for the wired port")
+        self.gpio_uart = gpio_uart
+        self._last_reply = None
         self._stream = stream
         self._owns_stream = stream is None
         self._thread: threading.Thread | None = None
@@ -103,7 +109,11 @@ class PicoBridge:
 
     @property
     def connected(self) -> bool:
-        return self._connected.is_set()
+        return self._connected.is_set() and (
+            not self.gpio_uart or (
+                self._last_reply is not None and time.monotonic() - self._last_reply < 2.5
+            )
+        )
 
     @property
     def tracking_ready(self) -> bool:
@@ -133,6 +143,14 @@ class PicoBridge:
         if self._thread:
             self._thread.join(timeout=1)
 
+    def _configure_uart(self, fd):
+        settings = termios.tcgetattr(fd)
+        settings[2] &= ~(termios.PARENB | termios.CSTOPB | termios.CSIZE | getattr(termios, "CRTSCTS", 0))
+        settings[2] |= termios.CS8 | termios.CLOCAL | termios.CREAD
+        settings[4:6] = [termios.B115200, termios.B115200]
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
+        termios.tcflush(fd, termios.TCIFLUSH)
+
     def _connection_loop(self) -> None:
         """Reconnect indefinitely so unplugging the Pico does not stop FRED."""
         while not self._stop.is_set():
@@ -145,10 +163,14 @@ class PicoBridge:
                 if self._stream.isatty():
                     self._terminal_settings = termios.tcgetattr(self._stream.fileno())
                     tty.setraw(self._stream.fileno())
+                    if self.gpio_uart:
+                        self._configure_uart(self._stream.fileno())
+                elif self.gpio_uart:
+                    raise ValueError("GPIO UART device is not a tty")
                 self._connected.set()
                 self.last_error = ""
                 self.set_led("idle")
-                self._read_loop()
+                (self._read_uart if self.gpio_uart else self._read_loop)()
             except (OSError, ValueError) as error:
                 self.last_error = str(error)
             finally:
@@ -160,6 +182,7 @@ class PicoBridge:
             stream, self._stream = self._stream, None
             self._connected.clear()
             self._tracking_ready.clear()
+            self._last_reply = None
             if not self._owns_stream or not stream:
                 return
             try:
@@ -181,7 +204,8 @@ class PicoBridge:
         pan = max(-60.0, min(60.0, float(pan)))
         tilt = max(-25.0, min(25.0, float(tilt)))
         speed = max(10, min(180, int(speed)))
-        self._write(f"NECK {pan:.1f} {tilt:.1f} {speed}\n".encode())
+        if not self.gpio_uart or self.connected:
+            self._write(f"NECK {pan:.1f} {tilt:.1f} {speed}\n".encode())
 
     def _write(self, data: bytes) -> None:
         try:
@@ -192,6 +216,34 @@ class PicoBridge:
         except (OSError, ValueError):
             self._connected.clear()
             self._tracking_ready.clear()
+
+    def _read_uart(self) -> None:
+        stream = self._stream
+        assert stream is not None
+        pending = bytearray()
+        dropping = False
+        next_probe = 0.0
+        while not self._stop.is_set() and self._connected.is_set():
+            now = time.monotonic()
+            if now >= next_probe:
+                self.request_neck_status()
+                next_probe = now + 1
+            if not select.select([stream], [], [], .25)[0]:
+                continue
+            data = stream.read(64)
+            if not data:
+                break
+            for byte in data:
+                if byte == 10:
+                    if not dropping:
+                        self.handle_line(pending.decode(errors="replace"))
+                    pending.clear()
+                    dropping = False
+                elif not dropping:
+                    if len(pending) < 64:
+                        pending.append(byte)
+                    else:
+                        dropping = True
 
     def _read_loop(self) -> None:
         stream = self._stream
@@ -208,6 +260,8 @@ class PicoBridge:
     def handle_line(self, line: str) -> None:
         """Parse the deliberately small `SWITCH name action` Pico protocol."""
         parts = line.strip().split()
+        if parts in (["NECK_READY", "1"], ["NECK_READY", "0"]):
+            self._last_reply = time.monotonic()
         if parts == ["NECK_READY", "1"]:
             self._tracking_ready.set()
         elif parts == ["NECK_READY", "0"]:

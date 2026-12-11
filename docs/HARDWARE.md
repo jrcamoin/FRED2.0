@@ -184,3 +184,44 @@ and cannot retrieve photos or reach the resident screens, session APIs, or
 sensors. If the listener cannot start because the Wi-Fi address or TLS files
 are unavailable, both local screens continue to work. Start with a trusted
 local network and keep the private key readable only by the service account.
+
+### New distribution board with GPIO UART
+
+| Connector | Board function | Software impact |
+| --- | --- | --- |
+| 1 | 12 V output to the body display buck converter | Verify the buck output against the body screen's input rating. The body display still uses its video and touch links. |
+| 2 | Raspberry Pi 5 power | Use the Pi's intended power path and verify the supply under load. |
+| 3 | Head display power | Confirm the screen voltage and keep its video/data connection. |
+| 4 | Pi-to-Pico GPIO UART | Configure both ends for 115200 baud, 8 data bits, no parity, one stop bit, no flow control. |
+| 5 | Amplifier speaker outputs | Select the Pi audio device that physically feeds the amplifier input as Core's ALSA playback device. |
+| Two unnumbered three-pin headers | Pan and tilt servo power, ground and signal | Verify the signal GPIO for each header. Firmware starts with servo PWM disabled. |
+
+The photo and connector labels do not establish pad order, output voltages,
+Pico GPIO numbers, or which servo header is pan. Confirm these by tracing the
+board before connecting it. UART connects TX to RX in each direction with a
+common ground and 3.3 V logic. The Pi and Pico each use their intended power
+connections.
+
+For a Pi 5 wired to GPIO14/15 on the 40-pin header, verify the active
+header UART on the installed Raspberry Pi OS. The default `/dev/serial0`
+can point at the separate debug connector. Disable the serial console and
+any getty on the chosen hardware UART and give the FRED service user access.
+See the official [Pi UART configuration](https://www.raspberrypi.com/documentation/computers/configuration.html#configuring-uarts)
+and [Pico UART pin groups](https://docs.micropython.org/en/latest/rp2/quickref.html#uart-serial-bus).
+
+- In Pico firmware set `UART_PINS` to the verified `(UART id, TX GPIO, RX GPIO)`.
+  Verify `PAN_SERVO_PIN` and `TILT_SERVO_PIN` independently. The existing GP18/GP19
+  defaults apply only if those signals match the new board. Leave PWM disabled
+  for the initial communications check.
+- In HumanFrame FRED set `FRED_PICO_UART_DEVICE` to the verified Linux tty in
+  `fred.env`. With this option absent, FRED continues to use `FRED_PICO_DEVICE`
+  or `ROBOT_PICO_DEVICE` for the original USB connection. The Pico firmware
+  selects only one transport at a time.
+- Verify the Pico responds to `NECK_STATUS` with `NECK_READY 0` with PWM disabled.
+  Check switches and LEDs, then verify both LCDs and ALSA speaker playback.
+  Calibrate both servo axes before enabling tracking.
+
+Camera frames and face detection stay on the Pi. Connector 4 carries only
+the small pan/tilt corrections, hold, status, LED, and switch messages.
+If UART status replies stop, FRED stops issuing tracking commands and
+returns to eye-only gaze.

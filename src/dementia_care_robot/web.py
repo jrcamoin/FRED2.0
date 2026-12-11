@@ -43,7 +43,7 @@ def _layout(title, body, caregiver=False, activities=False):
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#263f36"><title>{html.escape(title)} · Human Frame Robotics</title><style>{CSS}</style><link rel="stylesheet" href="/static/site/app.css"></head><body class="{'caregiver' if caregiver else 'resident'}"><a class="skip-link" href="#main">Skip to content</a><header><a class="app-brand" href="/app"><span class="fred-icon" aria-hidden="true">••</span><span>FRED<small>by Human Frame Robotics</small></span></a><nav class="actions" aria-label="App navigation">{links}</nav></header><main id="main"><div class="workspace-label"><span>{mode}</span><span>Local prototype</span></div>{body}</main><footer class="app-footer"><span>Human Frame Robotics · Thoughtfully connected.</span><a href="/fred">About FRED</a></footer></body></html>'''.encode()
 
 class RobotApplication:
-    def __init__(self,data_dir:Path,pico_device=None):
+    def __init__(self,data_dir:Path,pico_device=None, *, pico_gpio_uart=False):
         data_dir.mkdir(parents=True,exist_ok=True); self.data_dir=data_dir; self.media_dir=data_dir/"media"; self.media_dir.mkdir(exist_ok=True)
         self.secrets=DeviceSecrets(data_dir); self.store=SQLiteStore(data_dir/"robot.db",self.secrets)
         self.humanframe = HumanFrameIntegration() if os.environ.get("ROBOT_HUMANFRAME_MODE") == "1" else None
@@ -74,7 +74,7 @@ class RobotApplication:
         ))
         self._speech_stop = threading.Event()
         self._speech_generation = 0
-        self.started_at=datetime.now(UTC); self.pico=PicoBridge(pico_device,self._hardware_event) if pico_device else None
+        self.started_at=datetime.now(UTC); self.pico=PicoBridge(pico_device,self._hardware_event,gpio_uart=pico_gpio_uart) if pico_device else None
         self._state_lock=threading.Lock(); self._state={"state":"idle","emotion":"calm","sequence":0,"speech":"","pan":0.0,"tilt":0.0}
         if self.pico:self.pico.start()
         directions = configured_directions()
@@ -677,12 +677,12 @@ def make_handler(app, head_only=False, *, upload_host=None):
     def log_message(self,fmt,*args):print("WEB:",fmt%args)
  return Handler
 
-def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile=None,keyfile=None,pico_device=None,head_port=8081, *, upload_config=None):
+def serve(data_dir="data",host="127.0.0.1",port=8080,open_browser=False,certfile=None,keyfile=None,pico_device=None,head_port=8081, *, upload_config=None, pico_gpio_uart=False):
     """Start FRED's HTTP server and the background reminder-delivery loop."""
     if host not in {"127.0.0.1", "localhost"}:
         raise ValueError("Robot display listeners require loopback. Use the HTTPS upload portal for LAN access.")
     if head_port is not None and head_port == port:raise ValueError("Head port must differ from the main port")
-    app = RobotApplication(Path(data_dir), pico_device)
+    app = RobotApplication(Path(data_dir), pico_device, pico_gpio_uart=pico_gpio_uart)
     listeners = []
     def listener(bind, handler, context=None):
         class Listener(ThreadingHTTPServer):
